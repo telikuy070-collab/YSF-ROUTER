@@ -75,14 +75,19 @@ export default function LeadsPage() {
     setLoading(true);
     setError(null);
     try {
-      const data = await getLeads({ limit: 200 });
+      const [data, healthData] = await Promise.all([getLeads({ limit: 200 }), getParserHealth()]);
       setLeads(data);
+      setHealth(healthData);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Не удалось загрузить лиды");
     } finally {
       setLoading(false);
     }
   }, [user]);
+
+  useEffect(() => {
+    setNow(Date.now());
+  }, [leads, sinceMinutes]);
 
   useEffect(() => {
     if (!user) {
