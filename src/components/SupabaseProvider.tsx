@@ -1,20 +1,13 @@
 "use client";
 
-import { createBrowserClient } from "@supabase/ssr";
 import { createContext, useContext, useMemo, ReactNode } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { createClient } from "@/lib/supabase";
 
 const SupabaseContext = createContext<SupabaseClient | null>(null);
 
 export function SupabaseProvider({ children }: { children: ReactNode }) {
-  const supabase = useMemo(
-    () =>
-      createBrowserClient(
-        process.env.NEXT_PUBLIC_SUPABASE_URL!,
-        process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-      ),
-    []
-  );
+  const supabase = useMemo(() => createClient(), []);
 
   return (
     <SupabaseContext.Provider value={supabase}>{children}</SupabaseContext.Provider>

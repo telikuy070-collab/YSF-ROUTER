@@ -4,7 +4,7 @@
 PWA для одного пользователя (посредник-«мост»). Парсит открытые объявления КР (спрос/предложение), структурирует по категории/области/городу/району/времени, показывает «рядом» и «на выезд», приоритет — спрос. Исполнитель подбирается вторым шагом. Контакты — через Edge Function. Push о новом спросе.
 
 ## 2. Стек (2026)
-- Frontend: Next.js 15 (App Router, static export) + TypeScript + Tailwind v4 + shadcn/Radix + TanStack Query/Virtual + Leaflet (OSM/CARTO) + next-themes + Serwist (PWA).
+- Frontend: Next.js 16 (App Router, static export) + TypeScript + Tailwind v4 + shadcn/Radix + TanStack Query/Virtual + Leaflet (OSM/CARTO) + next-themes + Serwist (PWA).
 - Backend: Supabase Postgres + PostGIS + pgvector + Realtime + Edge Functions (Deno) + pg_cron/pg_net.
 - Push: Web Push API (VAPID) + service worker.
 - Deploy: GitHub Pages (front) + Supabase (back).
@@ -33,7 +33,7 @@ PWA для одного пользователя (посредник-«мост�
 - Контакты: regex КР (+996/0XXXXXXXXX), @username, email → contacts.
 
 ## 7. Экраны (нижняя таб-навигация)
-Лента (спрос) · Карта · Категории (поиск+чипы) · Сделки/Избранное · Настройки (фильтры, радиус, push, Telegram-окно, тема). Карточка `/demand/[id]` с картой, похожими, «Откликнуться».
+Лента (спрос) · Карта · Категории (поиск+чипы) · Сделки/Избранное · Настройки (фильтры, радиус, push, Telegram-окно, тема). Карточка `/demand?id=` с картой, похожими, «Откликнуться».
 
 ## 8. Push
 Web Push (VAPID) + SW; cron/realtime-триггер на INSERT спроса → рассылка; обработка 410 Gone, тихие часы, дедуп по demand_id.

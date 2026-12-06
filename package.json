@@ -6,7 +6,16 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "parse:lalafo": "node scripts/lalafo-worker.mjs",
+    "enrich:leads": "node scripts/enrich-leads.mjs",
+    "classify:llm": "node scripts/llm-classify.mjs",
+    "worker:run": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run-worker.ps1",
+    "eval:export": "node scripts/eval-export.mjs",
+    "eval:import": "node scripts/eval-import.mjs",
+    "eval:metrics": "node scripts/eval-metrics.mjs"
   },
   "dependencies": {
     "@supabase/ssr": "^0.5.2",
@@ -17,7 +26,6 @@
     "leaflet": "^1.9.4",
     "lightningcss": "^1.33.0",
     "next": "16.4.6",
-    "next-auth": "^5.0.0-beta.32",
     "react": "19.3.0",
     "react-dom": "19.3.0"
   },
@@ -29,7 +37,9 @@
     "@types/react-dom": "^19",
     "eslint": "^9",
     "eslint-config-next": "16.4.6",
+    "jsdom": "^31.0.1",
     "tailwindcss": "4.3.3",
-    "typescript": "^5"
+    "typescript": "^5",
+    "vitest": "^1.0.0"
   }
 }

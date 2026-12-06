@@ -6,5 +6,6 @@ export function getSupabaseClient() {
   return createClient(url, key, {
     auth: { persistSession: false },
     global: { headers: { "x-supabase-client": "edge-function" } },
+    db: { schema: "ysf" },
   });
 }

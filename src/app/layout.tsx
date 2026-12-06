@@ -1,26 +1,22 @@
 import type { Metadata, Viewport } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import { Providers } from "@/components/Providers";
-import { BottomNavigation } from "@/components/BottomNavigation";
+import { AuthGate } from "@/components/AuthGate";
+import { AppNavigation } from "@/components/AppNavigation";
 import { SWRegister } from "@/components/SWRegister";
-
-const geistSans = Geist({
-  variable: "--font-geist-sans",
-  subsets: ["latin"],
-});
-
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
-});
 
 const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
 
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  themeColor: "#07110d",
+};
+
 export const metadata: Metadata = {
-  title: "YSF Router — спрос и предложение КР",
-  description:
-    "Агрегатор спроса и предложений Кыргызстана: категории, время, город/район, рядом и на выезд.",
+  title: "YSF Router — центр спроса",
+  description: "Внутренний центр спроса: лиды, контакты, геолокация и источники.",
   manifest: `${basePath}/manifest.webmanifest`,
   appleWebApp: {
     capable: true,
@@ -28,28 +24,36 @@ export const metadata: Metadata = {
     title: "YSF Router",
   },
   icons: {
-    icon: `${basePath}/icon.svg`,
-    apple: `${basePath}/icon.svg`,
+    icon: [
+      { url: `${basePath}/icon.svg`, type: "image/svg+xml" },
+      { url: `${basePath}/favicon-32.png`, sizes: "32x32", type: "image/png" },
+    ],
+    apple: `${basePath}/apple-touch-icon.png`,
   },
-};
-
-export const viewport: Viewport = {
-  width: "device-width",
-  initialScale: 1,
-  maximumScale: 1,
-  userScalable: false,
-  themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#ffffff" },
-    { media: "(prefers-color-scheme: dark)", color: "#0a0a0a" },
-  ],
+  openGraph: {
+    title: "YSF Router — центр спроса",
+    description: "Внутренний центр спроса: лиды, контакты, геолокация и источники.",
+    images: [{ url: `${basePath}/og-image.png`, width: 1200, height: 630 }],
+    type: "website",
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "YSF Router — центр спроса",
+    description: "Внутренний центр спроса: лиды, контакты, геолокация и источники.",
+    images: [`${basePath}/og-image.png`],
+  },
 };
 
 export default function RootLayout({ children }: React.PropsWithChildren) {
   return (
-    <html lang="ru" className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}>
-      <body className="min-h-full flex flex-col pb-16">
-        <Providers>{children}</Providers>
-        <BottomNavigation />
+    <html lang="ru" className="h-full antialiased">
+      <body className="flex min-h-full flex-col pb-20 md:pb-0">
+        <Providers>
+          <AuthGate>
+            <AppNavigation />
+            <div className="flex flex-1 flex-col">{children}</div>
+          </AuthGate>
+        </Providers>
         <SWRegister />
       </body>
     </html>

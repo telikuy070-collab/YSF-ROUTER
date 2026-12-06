@@ -11,7 +11,7 @@ Deno.serve(async (req) => {
 
     // Get listings without category_id
     const { data: listings, error: lErr } = await supabase
-      .from("ysf.listings")
+      .from("listings")
       .select("id, raw_text")
       .is("category_id", null)
       .limit(100);
@@ -19,38 +19,11 @@ Deno.serve(async (req) => {
     if (lErr) return error(lErr.message, 500);
     if (!listings || listings.length === 0) return json({ processed: 0 });
 
-    // Get all categories for keyword matching
-    const { data: categories } = await supabase
-      .from("ysf.categories")
-      .select("id, name, slug");
-    const catMap = new Map(categories?.map((c) => [c.name.toLowerCase(), c.id]) || []);
-
     let processed = 0;
     for (const l of listings) {
-      const text = l.raw_text.toLowerCase();
-      let matchedId: number | null = null;
-
-      // Simple keyword match
-      for (const [name, id] of catMap) {
-        if (text.includes(name)) {
-          matchedId = id;
-          break;
-        }
-      }
-
-      // Fallback: assign "Прочее"
-      if (!matchedId) {
-        const pro = catMap.get("прочее");
-        if (pro) matchedId = pro;
-      }
-
-      if (matchedId) {
-        await supabase
-          .from("ysf.listings")
-          .update({ category_id: matchedId })
-          .eq("id", l.id);
-        processed++;
-      }
+      const success = await supabase.rpc("categorize_listing", { p_listing_id: l.id });
+      if (success.data) processed++;
+      // If no match, leave category_id as NULL for retry later
     }
 
     return json({ processed });

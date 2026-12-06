@@ -1,5 +1,14 @@
-const CACHE = "ysf-v1";
-const PRECACHE = ["/", "/manifest.webmanifest", "/icon.svg"];
+const BASE_PATH = self.location.pathname.replace(/\/sw\.js$/, "");
+const CACHE = "ysf-v4";
+const PRECACHE = [
+  `${BASE_PATH}/`,
+  `${BASE_PATH}/manifest.webmanifest`,
+  `${BASE_PATH}/icon.svg`,
+  `${BASE_PATH}/icon-192.png`,
+  `${BASE_PATH}/icon-512.png`,
+  `${BASE_PATH}/apple-touch-icon.png`,
+  `${BASE_PATH}/offline.html`,
+];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -22,7 +31,15 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(req.url);
 
   if (req.mode === "navigate") {
-    event.respondWith(fetch(req).catch(() => caches.match("/")));
+    event.respondWith(
+      fetch(req)
+        .then((res) => {
+          const copy = res.clone();
+          caches.open(CACHE).then((cache) => cache.put(req, copy)).catch(() => {});
+          return res;
+        })
+        .catch(async () => (await caches.match(`${BASE_PATH}/offline.html`)) || (await caches.match(`${BASE_PATH}/`)) || Response.error())
+    );
     return;
   }
 
@@ -50,8 +67,8 @@ self.addEventListener("push", (event) => {
   }
   const options = {
     body: data.body,
-    icon: "/icon.svg",
-    badge: "/icon.svg",
+    icon: `${BASE_PATH}/icon-192.png`,
+    badge: `${BASE_PATH}/icon-192.png`,
     data: data.data || {},
     requireInteraction: true,
   };
@@ -61,13 +78,14 @@ self.addEventListener("push", (event) => {
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   if (event.action === "close") return;
-  const url = (event.notification.data && event.notification.data.url) || "/";
+  const url = (event.notification.data && event.notification.data.url) || BASE_PATH;
+  const absoluteUrl = new URL(url, self.location.origin).href;
   event.waitUntil(
     self.clients.matchAll({ type: "window" }).then((clients) => {
       for (const c of clients) {
-        if (c.url === url && "focus" in c) return c.focus();
+        if (c.url === absoluteUrl && "focus" in c) return c.focus();
       }
-      return self.clients.openWindow(url);
+      return self.clients.openWindow(absoluteUrl);
     })
   );
 });

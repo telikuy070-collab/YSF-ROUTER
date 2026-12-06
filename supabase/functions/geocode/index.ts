@@ -12,12 +12,16 @@ Deno.serve(async (req) => {
       return error("Unauthorized", 401);
     }
 
-    // Get listings without geom but with city/region
+    // Select listings without geom, with city, and with geocode_attempts < 3
+    // Also skip those attempted in the last 24 hours
+    const dayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
     const { data: listings, error: lErr } = await supabase
-      .from("ysf.listings")
-      .select("id, city, district, region_id, raw_text")
+      .from("listings")
+      .select("id, city, district, region_id, raw_text, geocode_attempts, geocode_last_attempt_at")
       .is("geom", null)
       .not("city", "is", null)
+      .lt("geocode_attempts", 3)
+      .or(`geocode_last_attempt_at.is.null,geocode_last_attempt_at.lt.${dayAgo}`)
       .limit(50);
 
     if (lErr) return error(lErr.message, 500);
@@ -35,17 +39,22 @@ Deno.serve(async (req) => {
           const lat = parseFloat(data[0].lat);
           const lon = parseFloat(data[0].lon);
           await supabase
-            .from("ysf.listings")
+            .from("listings")
             .update({
               geom: `POINT(${lon} ${lat})`,
             })
             .eq("id", l.id);
           processed++;
+        } else {
+          // Mark as failed - increment attempts and set last attempt time
+          await supabase.rpc("mark_geocode_failed", { p_listing_id: l.id });
         }
         // Rate limit: 1 req/sec
         await new Promise((r) => setTimeout(r, 1100));
       } catch (e) {
-        await supabase.from("ysf.fetch_log").insert({
+        // On error, still increment attempt count
+        await supabase.rpc("mark_geocode_failed", { p_listing_id: l.id });
+        await supabase.from("fetch_log").insert({
           source: "geocode",
           url: l.id,
           level: "error",

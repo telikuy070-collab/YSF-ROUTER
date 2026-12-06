@@ -14,14 +14,25 @@ export function normalizeText(text: string): string {
     .trim();
 }
 
+function normalizeKyrgyzPhone(raw: string): string | null {
+  const digits = raw.replace(/\D/g, "");
+  if (digits.length === 12 && digits.startsWith("996")) return `+${digits}`;
+  if (digits.length === 10 && digits.startsWith("0")) return `+996${digits.slice(1)}`;
+  if (digits.length === 9) return `+996${digits}`;
+  return null;
+}
+
 export function extractKyrgyzPhone(text: string): string[] {
-  const regex = /(?:\+996|996|0)?\s*(?:\(?\d{3}\)?\s*)?\d{3}\s*\d{2}\s*\d{2}/g;
-  const matches = text.match(regex) || [];
-  return [...new Set(matches.map((m) => m.replace(/\D/g, "").replace(/^996/, "+996").replace(/^0/, "+996")))];
+  const candidates = text.match(/(?:\+?\d[\d\s\-()]{7,}\d)/g) || [];
+  const phones = candidates
+    .map(normalizeKyrgyzPhone)
+    .filter((phone): phone is string => phone !== null);
+  return [...new Set(phones)];
 }
 
 export function extractTelegram(text: string): string[] {
-  const regex = /@([a-zA-Z0-9_]{5,})/g;
+  // `[^\w@]` prevents matching the domain part of an email (user@gmail.com).
+  const regex = /(?:^|[^\w@])@([a-zA-Z][a-zA-Z0-9_]{4,31})/g;
   const matches: string[] = [];
   let m;
   while ((m = regex.exec(text)) !== null) {
@@ -36,11 +47,12 @@ export function extractEmail(text: string): string[] {
 }
 
 export function extractWhatsApp(text: string): string[] {
-  const regex = /(?:whatsapp|wa\.me|api\.whatsapp\.com)[\s/:\-]*([\d\s\-\(\)]+)/gi;
+  const regex = /(?:whatsapp(?:\.com)?|wa\.me|api\.whatsapp\.com)[\s/:\-]*(\+?\d[\d\s\-()]{7,}\d)/gi;
   const matches: string[] = [];
   let m;
   while ((m = regex.exec(text)) !== null) {
-    matches.push(m[0]);
+    const phone = normalizeKyrgyzPhone(m[1]);
+    if (phone) matches.push(phone);
   }
   return [...new Set(matches)];
 }

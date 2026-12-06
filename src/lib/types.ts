@@ -4,16 +4,16 @@ export type DealStatus = "proposed" | "confirmed" | "closed";
 
 export interface Region {
   id: number;
-  parent_id?: number | null;
+  parent_id: number | null;
   name: string;
   type: "region" | "city" | "district";
-  geom?: { type: "Point"; coordinates: [number, number] } | null;
+  geom: { type: "Point"; coordinates: [number, number] } | null;
   path: string;
 }
 
 export interface Category {
   id: number;
-  parent_id?: number | null;
+  parent_id: number | null;
   name: string;
   slug: string;
   path: string;
@@ -35,10 +35,10 @@ export interface Listing {
   content_hash: string;
   raw_text: string;
   category_id: number | null;
-  category?: Category | null;
+  category: Category | null;
   category_vec: number[] | null;
   region_id: number | null;
-  region?: Region | null;
+  region: Region | null;
   city: string | null;
   district: string | null;
   geom: { type: "Point"; coordinates: [number, number] } | null;
@@ -54,6 +54,63 @@ export interface Listing {
   contacts?: Contact[];
 }
 
+export interface LeadContact {
+  kind: Contact["kind"];
+  value: string;
+  verified: boolean;
+}
+
+export interface Lead {
+  id: string;
+  source: string;
+  url: string | null;
+  raw_text: string;
+  category_id: number | null;
+  category: Category | null;
+  city: string | null;
+  district: string | null;
+  geom: { type: "Point"; coordinates: [number, number] } | null;
+  published_at: string | null;
+  created_at: string;
+  intent: "demand" | "supply" | "spam" | "ambiguous" | "unknown";
+  score: number;
+  status: "new" | "needs_review" | "qualified" | "archived";
+  contacts: LeadContact[];
+}
+
+export interface LabelCandidate {
+  id: string;
+  raw_text: string;
+  intent: "demand" | "supply" | "spam" | "ambiguous" | "unknown";
+  intent_confidence: number;
+  category_id: number | null;
+  category_name: string | null;
+  source_category_id: string | null;
+  city: string | null;
+  source: string;
+  has_phone: boolean;
+  has_location: boolean;
+}
+
+export interface LabelStats {
+  total: number;
+  owner_labeled: number;
+  bootstrap_labeled: number;
+}
+
+export interface CrawlRun {
+  id: number;
+  source: string;
+  started_at: string;
+  finished_at: string | null;
+  status: "running" | "ok" | "error";
+  fetched: number;
+  inserted: number;
+  duplicates: number;
+  errors: number;
+  meta: Record<string, unknown>;
+}
+
 export interface Deal {
   id: string;
   demand_id: string;
@@ -62,13 +119,13 @@ export interface Deal {
   status: DealStatus;
   owner_id: string;
   created_at: string;
-  demand?: Partial<Listing> | null;
-  supply?: Partial<Listing> | null;
+  demand: Partial<Listing> | null;
+  supply: Partial<Listing> | null;
 }
 
 export interface PushSubscription {
   endpoint: string;
   keys: { p256dh: string; auth: string };
-  user_id: string | null;
-  device_id: string | null;
+  user_id: string;
+  created_at: string;
 }

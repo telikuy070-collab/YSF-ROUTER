@@ -4,7 +4,7 @@ import { forwardRef, ButtonHTMLAttributes } from "react";
 import { cn } from "@/lib/utils";
 
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
-  variant?: "primary" | "secondary" | "ghost" | "danger";
+  variant?: "primary" | "secondary" | "ghost" | "danger" | "destructive";
   size?: "sm" | "md" | "lg" | "icon";
 }
 
@@ -16,12 +16,13 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
       secondary: "bg-card text-foreground border border-border hover:bg-muted/50",
       ghost: "hover:bg-muted/50",
       danger: "bg-red-500 text-white hover:bg-red-600",
+      destructive: "bg-destructive text-destructive-fg hover:bg-destructive/90",
     };
     const sizes: Record<string, string> = {
-      sm: "h-8 px-3 text-sm",
-      md: "h-10 px-4 text-sm",
-      lg: "h-12 px-6 text-base",
-      icon: "h-10 w-10",
+      sm: "h-10 px-3 text-sm min-h-[44px]",
+      md: "h-12 px-4 text-sm min-h-[44px]",
+      lg: "h-14 px-6 text-base min-h-[44px]",
+      icon: "h-12 w-12 min-h-[44px] min-w-[44px]",
     };
     return (
       <button

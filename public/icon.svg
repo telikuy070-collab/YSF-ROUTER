@@ -1,6 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="112" fill="#0a0a0a"/>
-  <path d="M160 150h192M256 150v220" stroke="#ffffff" stroke-width="40" stroke-linecap="round"/>
-  <circle cx="256" cy="150" r="34" fill="#22c55e"/>
-  <circle cx="256" cy="370" r="34" fill="#22c55e"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="YSF Router">
+  <rect width="512" height="512" rx="112" fill="#07110D"/>
+  <g transform="translate(96 96) scale(5)">
+    <path d="M17 18.5 31.8 33.3V48" fill="none" stroke="#FFFFFF" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M47 18.5 31.8 33.3" fill="none" stroke="#FFFFFF" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="47" cy="18.5" r="4.6" fill="#2DD4A7"/>
+  </g>
 </svg>

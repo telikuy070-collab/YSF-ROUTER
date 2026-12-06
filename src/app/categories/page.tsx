@@ -1,66 +1,100 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { getCategories, getDemands } from "@/lib/api";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { Card, CardContent } from "@/components/ui/Card";
 import { Separator } from "@/components/ui/Separator";
+import { Icon } from "@/components/ui/Icon";
+import { DemandCard } from "@/components/DemandCard";
+import { useToast } from "@/components/Toast";
 import type { Category, Listing } from "@/lib/types";
 
 export default function CategoriesPage() {
   const [categories, setCategories] = useState<Category[]>([]);
-  const [selectedTags, setSelectedTags] = useState<string[]>([]);
+  const [selectedCategoryIds, setSelectedCategoryIds] = useState<number[]>([]);
   const [demands, setDemands] = useState<Listing[]>([]);
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(0);
   const [hasMore, setHasMore] = useState(true);
+  const requestRef = useRef(0);
+  const { addToast } = useToast();
 
-  useEffect(() => {
-    loadCategories();
-  }, []);
-
-  async function loadCategories() {
+  const loadCategories = useCallback(async () => {
     try {
       const data = await getCategories();
       setCategories(data);
     } catch (e) {
       console.error(e);
+      addToast("Ошибка загрузки категорий", "error");
     }
-  }
+  }, [addToast]);
 
-  async function loadDemands(reset = false) {
+  useEffect(() => {
+    loadCategories();
+  }, [loadCategories]);
+
+  const fetchPage = useCallback(async (pageToLoad: number, categoryIds: number[], reset: boolean) => {
+    const requestId = ++requestRef.current;
     setLoading(true);
     try {
-      const nextPage = reset ? 0 : page + 1;
       const data = await getDemands({
-        page: nextPage,
+        page: pageToLoad,
         limit: 20,
-        categoryId: selectedTags[0] ? Number(selectedTags[0]) : undefined,
+        categoryIds: categoryIds.length > 0 ? categoryIds : undefined,
       });
-      if (reset) setDemands(data);
-      else setDemands((prev) => [...prev, ...data]);
-      setPage(nextPage);
+      if (requestId !== requestRef.current) return;
+      setDemands((prev) => (reset ? data : [...prev, ...data]));
+      setPage(pageToLoad);
       setHasMore(data.length === 20);
     } catch (e) {
+      if (requestId !== requestRef.current) return;
       console.error(e);
+      addToast("Ошибка загрузки заявок", "error");
     } finally {
-      setLoading(false);
+      if (requestId === requestRef.current) setLoading(false);
     }
-  }
+  }, [addToast]);
 
-  function toggleTag(tag: string) {
-    setSelectedTags((prev) => (prev.includes(tag) ? prev.filter((t) => t !== tag) : [tag]));
+  const toggleCategory = useCallback((categoryId: number) => {
+    setSelectedCategoryIds((prev) =>
+      prev.includes(categoryId) ? prev.filter((id) => id !== categoryId) : [...prev, categoryId]
+    );
     setPage(0);
     setDemands([]);
-    loadDemands(true);
-  }
+  }, []);
+
+  const clearSelection = useCallback(() => {
+    setSelectedCategoryIds([]);
+    setPage(0);
+    setDemands([]);
+  }, []);
+
+  // Reset demands when category selection changes.
+  useEffect(() => {
+    if (selectedCategoryIds.length === 0) {
+      requestRef.current++;
+      setDemands([]);
+      setPage(0);
+      setHasMore(true);
+      setLoading(false);
+      return;
+    }
+    fetchPage(0, selectedCategoryIds, true);
+  }, [selectedCategoryIds, fetchPage]);
+
+  const loadMore = useCallback(() => {
+    if (!loading && hasMore) {
+      fetchPage(page + 1, selectedCategoryIds, false);
+    }
+  }, [loading, hasMore, page, selectedCategoryIds, fetchPage]);
 
   return (
-    <main className="flex-1 px-4 pt-4 pb-20 space-y-6">
+    <main className="flex-1 px-4 pt-4 pb-20 max-w-3xl mx-auto space-y-6">
       <div className="flex items-center justify-between">
         <h1 className="text-xl font-semibold">Категории</h1>
-        <Button variant="ghost" size="sm" onClick={() => { setSelectedTags([]); setPage(0); setDemands([]); loadDemands(true); }}>
+        <Button variant="ghost" size="sm" onClick={clearSelection} disabled={selectedCategoryIds.length === 0}>
           Сбросить
         </Button>
       </div>
@@ -71,9 +105,9 @@ export default function CategoriesPage() {
             {categories.map((c) => (
               <Button
                 key={c.id}
-                variant={selectedTags.includes(String(c.id)) ? "primary" : "secondary"}
+                variant={selectedCategoryIds.includes(c.id) ? "primary" : "secondary"}
                 size="sm"
-                onClick={() => toggleTag(String(c.id))}
+                onClick={() => toggleCategory(c.id)}
               >
                 {c.name}
               </Button>
@@ -82,14 +116,14 @@ export default function CategoriesPage() {
         </CardContent>
       </Card>
 
-      {selectedTags.length > 0 && (
+      {selectedCategoryIds.length > 0 && (
         <div className="flex flex-wrap gap-2">
-          {selectedTags.map((tag) => {
-            const cat = categories.find((c) => String(c.id) === tag);
+          {selectedCategoryIds.map((id) => {
+            const cat = categories.find((c) => c.id === id);
             return (
-              <Badge key={tag} variant="primary" className="gap-1" onClick={() => toggleTag(tag)}>
+              <Badge key={id} variant="primary" className="gap-1" onClick={() => toggleCategory(id)}>
                 {cat?.name}
-                <span>✕</span>
+                <Icon name="x" size={12} />
               </Badge>
             );
           })}
@@ -103,38 +137,22 @@ export default function CategoriesPage() {
           <div className="animate-spin rounded-full h-8 w-8 border-2 border-brand border-t-transparent" />
         </div>
       ) : demands.length === 0 ? (
-        <div className="flex flex-col items-center justify-center h-40 text-muted text-center px-4">
-          <span className="text-4xl mb-2">🏷️</span>
-          <p>Выберите категорию для просмотра заявок</p>
+        <div className="flex flex-col items-center justify-center h-40 text-muted-foreground text-center px-4">
+          <span className="mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-muted/10 text-muted-foreground">
+            <Icon name="tags" size={24} />
+          </span>
+          <p>{selectedCategoryIds.length === 0 ? "Выберите категорию для просмотра заявок" : "Нет заявок в этой категории"}</p>
         </div>
       ) : (
         <>
           <div className="space-y-3">
             {demands.map((d) => (
-              <Card key={d.id} className="overflow-hidden">
-                <CardContent className="p-4">
-                  <div className="flex items-start gap-3">
-                    <div className="w-10 h-10 bg-brand/15 rounded-full flex items-center justify-center text-brand text-sm">
-                      {d.category?.name?.[0] || "📋"}
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap mb-1">
-                        <Badge variant="primary" className="text-xs">{d.category?.name || "Без категории"}</Badge>
-                        <Badge variant="success" className="text-xs capitalize">{d.type}</Badge>
-                        {d.is_nearby && <Badge variant="warning" className="text-xs">Рядом</Badge>}
-                        {d.is_remote && <Badge variant="default" className="text-xs">На выезд</Badge>}
-                      </div>
-                      <p className="text-sm text-foreground line-clamp-2">{d.raw_text}</p>
-                      <p className="text-xs text-muted mt-1">📍 {d.city || ""} {d.district || ""} · {d.published_at ? new Date(d.published_at).toLocaleString("ru-RU") : ""}</p>
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
+              <DemandCard key={d.id} demand={d} />
             ))}
           </div>
           {hasMore && (
             <div className="text-center">
-              <Button variant="secondary" onClick={() => loadDemands()} disabled={loading}>
+              <Button variant="secondary" onClick={loadMore} disabled={loading}>
                 {loading ? "Загрузка..." : "Загрузить ещё"}
               </Button>
             </div>

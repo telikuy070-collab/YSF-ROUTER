@@ -1,7 +1,11 @@
-export const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
+const appOrigin = Deno.env.get("APP_ORIGIN") || "*";
+const allowCredentials = appOrigin !== "*";
+
+export const corsHeaders: Record<string, string> = {
+  "Access-Control-Allow-Origin": appOrigin,
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, GET, OPTIONS",
+  ...(allowCredentials ? { "Access-Control-Allow-Credentials": "true" } : {}),
 };
 
 export async function withCors(req: Request, handler: () => Promise<Response>) {
