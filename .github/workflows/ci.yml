@@ -54,9 +54,9 @@ jobs:
         run: npm run build
         env:
           NEXT_PUBLIC_SUPABASE_URL: https://rwomyxijfhvuresbbfwj.supabase.co
-          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
-          NEXT_PUBLIC_VAPID_PUBLIC_KEY: ${{ secrets.VAPID_PUBLIC_KEY }}
-          NEXT_PUBLIC_BASE_PATH: ""
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InJ3b215eGlqZmh2dXJlc2JiZndqIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYyODgzOTEsImV4cCI6MjExMTg2NDM5MX0.NhetnpcxQwU4rBODI0WQ4VUAb8SF43altO4rKCuGkig
+          NEXT_PUBLIC_VAPID_PUBLIC_KEY: BEtqfLGnnX1HCB2KndExI9Ksu1WlhdkDAgPAxGmOJvY_Pjm8bGHFvofF7mXk2Iv0kkVr8Jlj02Y8yniAj5gnvjo
+          NEXT_PUBLIC_BASE_PATH: /YSF-ROUTER
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
