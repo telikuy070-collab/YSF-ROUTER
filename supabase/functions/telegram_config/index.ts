@@ -58,6 +58,8 @@ Deno.serve(async (req) => {
         connected: !!config,
         chat_id: config?.chat_id || null,
         bot_username: config?.bot_username || null,
+        bind_code: config?.bind_code || null,
+        verified: config?.verified === true,
         webhook: info
           ? {
               url: info.url || null,
@@ -98,12 +100,15 @@ Deno.serve(async (req) => {
     const normalizedChatId = String(chat_id).trim();
     if (!normalizedChatId) return error("chat_id required", 400);
 
+    const bindCode = String(Math.floor(100000 + Math.random() * 900000));
     await supabase.from("app_settings").upsert({
       key: `telegram_${user.id}`,
       value: {
         bot_token: String(bot_token),
         chat_id: normalizedChatId,
         bot_username: me.username || null,
+        bind_code: bindCode,
+        verified: false,
       },
       description: "Telegram bot configuration for user",
       updated_at: new Date().toISOString(),

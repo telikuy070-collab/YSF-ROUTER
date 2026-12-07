@@ -2,6 +2,8 @@ export type TelegramConfig = {
   bot_token: string;
   chat_id: string;
   bot_username?: string | null;
+  bind_code?: string | null;
+  verified?: boolean;
 };
 
 export function appUrl(path = ""): string {
@@ -24,6 +26,8 @@ export async function getTelegramConfig(supabase: ReturnType<typeof import("./su
     bot_token: String(data.value.bot_token),
     chat_id: String(data.value.chat_id),
     bot_username: data.value.bot_username ?? null,
+    bind_code: data.value.bind_code ?? null,
+    verified: data.value.verified === true,
   };
 }
 

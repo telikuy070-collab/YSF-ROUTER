@@ -211,6 +211,34 @@ Deno.serve(async (req) => {
     const callback = update.callback_query;
     const chat = message?.chat || callback?.message?.chat;
     if (!chat) return json({ ok: true, skipped: "no_chat" });
+
+    const bindMatch = String(message?.text || "").match(/^\/start(?:@\w+)?\s+(\d{6})\b/);
+    if (bindMatch && config.bind_code && bindMatch[1] === config.bind_code) {
+      const { data: row } = await supabase
+        .from("app_settings")
+        .select("key, value")
+        .like("key", "telegram_%")
+        .order("updated_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (row?.key) {
+        await supabase
+          .from("app_settings")
+          .update({
+            value: { ...row.value, chat_id: String(chat.id), verified: true, bind_code: null },
+            updated_at: new Date().toISOString(),
+          })
+          .eq("key", row.key);
+      }
+      await sendMessage(
+        config.bot_token,
+        String(chat.id),
+        "<b>YSF Router</b>\nЧат привязан. Команды и кнопки активны.",
+        mainKeyboard()
+      );
+      return json({ ok: true, bound: true });
+    }
+
     if (!chatAllowed(config.chat_id, chat)) {
       return json({ ok: true, skipped: "chat_not_allowed" });
     }

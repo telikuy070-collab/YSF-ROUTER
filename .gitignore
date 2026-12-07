@@ -34,6 +34,7 @@ yarn-error.log*
 .env*
 !.env.example
 !.env.worker.example
+!.env.telegram.example
 
 # local golden set contains personal data
 eval/*.local.csv

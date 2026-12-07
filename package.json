@@ -13,6 +13,8 @@
     "enrich:leads": "node scripts/enrich-leads.mjs",
     "classify:llm": "node scripts/llm-classify.mjs",
     "worker:run": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run-worker.ps1",
+    "telegram:login": "node scripts/telegram-login.mjs",
+    "telegram:watch": "node scripts/telegram-userbot.mjs",
     "eval:export": "node scripts/eval-export.mjs",
     "eval:import": "node scripts/eval-import.mjs",
     "eval:metrics": "node scripts/eval-metrics.mjs"
@@ -27,7 +29,8 @@
     "lightningcss": "^1.33.0",
     "next": "16.4.6",
     "react": "19.3.0",
-    "react-dom": "19.3.0"
+    "react-dom": "19.3.0",
+    "telegram": "^2.26.16"
   },
   "devDependencies": {
     "@tailwindcss/turbopack": "4.3.3",

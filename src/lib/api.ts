@@ -148,14 +148,14 @@ export async function getDemands(params: {
   })) as Listing[];
 }
 
-export async function getLeads(params: { limit?: number; sinceMinutes?: number } = {}) {
+export async function getLeads(params: { limit?: number; sinceMinutes?: number; source?: string } = {}) {
   const supabase = createClient();
-  const { limit = 200, sinceMinutes } = params;
+  const { limit = 200, sinceMinutes, source } = params;
 
   let query = supabase
     .from("leads")
     .select(
-      "id, source, url, raw_text, category_id, city, district, geom, published_at, created_at, intent, score, status, lead_contacts(kind, value, verified)"
+      "id, legacy_listing_id, source, url, raw_text, category_id, city, district, geom, published_at, created_at, intent, score, status, lead_contacts(kind, value, verified)"
     )
     .eq("intent", "demand")
     .neq("status", "archived")

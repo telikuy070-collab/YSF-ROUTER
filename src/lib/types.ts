@@ -62,6 +62,7 @@ export interface LeadContact {
 
 export interface Lead {
   id: string;
+  legacy_listing_id: string | null;
   source: string;
   url: string | null;
   raw_text: string;

@@ -57,6 +57,8 @@ export default function SettingsPage() {
   const [saving, setSaving] = useState(false);
   const [radiusKm, setRadiusKm] = useState(DEFAULT_RADIUS_KM);
   const [telegramUsername, setTelegramUsername] = useState("");
+  const [telegramBindCode, setTelegramBindCode] = useState("");
+  const [telegramVerified, setTelegramVerified] = useState(false);
   const [telegramWebhook, setTelegramWebhook] = useState<{ url?: string | null; pending?: number; last_error?: string | null } | null>(null);
   const [parser, setParser] = useState<ParserSettings | null>(null);
   const [queriesText, setQueriesText] = useState("");
@@ -398,6 +400,13 @@ export default function SettingsPage() {
               <p className="text-xs text-muted-foreground">
                 Откройте {telegramUsername ? `@${telegramUsername}` : "бота"} в Telegram и нажмите Start, чтобы бот мог писать вам и принимать команды.
               </p>
+              {!telegramVerified && telegramBindCode && (
+                <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs">
+                  <p className="font-medium text-amber-700 dark:text-amber-300">Чат ещё не привязан</p>
+                  <p className="mt-1 text-muted-foreground">Отправьте боту:</p>
+                  <code className="mt-1 block text-sm font-semibold">/start {telegramBindCode}</code>
+                </div>
+              )}
               <div className="flex flex-wrap gap-2">
                 <Button variant="secondary" size="sm" onClick={testTelegram}>Тест</Button>
                 <Button variant="secondary" size="sm" onClick={setupWebhook}>Обновить webhook</Button>
