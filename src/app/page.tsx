@@ -150,6 +150,42 @@ export default function LeadsPage() {
     }
   }
 
+  function exportCsv() {
+    const escape = (value: unknown) => `"${String(value ?? "").replace(/"/g, '""')}"`;
+    const header = ["id", "source", "url", "intent", "score", "status", "city", "district", "phone", "telegram", "whatsapp", "email", "text"];
+    const lines = [header.join(",")];
+    for (const lead of filtered) {
+      const contacts = lead.contacts || [];
+      const byKind = (kind: string) => contacts.filter((c) => c.kind === kind).map((c) => c.value).join("; ");
+      lines.push(
+        [
+          lead.id,
+          lead.source,
+          lead.url,
+          lead.intent,
+          lead.score,
+          lead.status,
+          lead.city,
+          lead.district,
+          byKind("phone"),
+          byKind("telegram"),
+          byKind("whatsapp"),
+          byKind("email"),
+          lead.raw_text,
+        ]
+          .map(escape)
+          .join(",")
+      );
+    }
+    const blob = new Blob(["\uFEFF" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `ysf-leads-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
   if (!user) return null;
 
   return (
@@ -167,6 +203,10 @@ export default function LeadsPage() {
             <Icon name="user" size={14} />
             <span className="max-w-[220px] truncate">{user.email}</span>
           </div>
+          <Button variant="secondary" size="sm" onClick={exportCsv}>
+            <Icon name="download" size={16} />
+            CSV
+          </Button>
           <Link
             href="/eval"
             className="inline-flex h-10 items-center gap-2 rounded-xl border border-border bg-card px-3 text-sm font-medium transition-colors hover:bg-muted/50"

@@ -1,0 +1,123 @@
+export type TelegramConfig = {
+  bot_token: string;
+  chat_id: string;
+  bot_username?: string | null;
+};
+
+export function appUrl(path = ""): string {
+  const origin = Deno.env.get("APP_ORIGIN") || "http://localhost:3000";
+  const base = Deno.env.get("APP_BASE_PATH") || "";
+  const suffix = path.startsWith("/") ? path : `/${path}`;
+  return `${origin}${base}${suffix}`;
+}
+
+export async function getTelegramConfig(supabase: ReturnType<typeof import("./supabase.ts").getSupabaseClient>): Promise<TelegramConfig | null> {
+  const { data } = await supabase
+    .from("app_settings")
+    .select("key, value")
+    .like("key", "telegram_%")
+    .order("updated_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (!data?.value?.bot_token || !data?.value?.chat_id) return null;
+  return {
+    bot_token: String(data.value.bot_token),
+    chat_id: String(data.value.chat_id),
+    bot_username: data.value.bot_username ?? null,
+  };
+}
+
+export async function tgRequest<T>(
+  token: string,
+  method: string,
+  body: Record<string, unknown>
+): Promise<T> {
+  const res = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data.ok === false) {
+    throw new Error(data.description || `Telegram HTTP ${res.status}`);
+  }
+  return data.result as T;
+}
+
+export async function sendMessage(
+  token: string,
+  chatId: string | number,
+  text: string,
+  keyboard?: Record<string, unknown>,
+  disablePreview = true
+): Promise<void> {
+  await tgRequest(token, "sendMessage", {
+    chat_id: chatId,
+    text,
+    parse_mode: "HTML",
+    disable_web_page_preview: disablePreview,
+    ...(keyboard ? { reply_markup: keyboard } : {}),
+  });
+}
+
+export async function answerCallback(token: string, callbackId: string, text?: string): Promise<void> {
+  await tgRequest(token, "answerCallbackQuery", {
+    callback_query_id: callbackId,
+    ...(text ? { text } : {}),
+  });
+}
+
+export function escapeHtml(value: unknown): string {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+export function inlineKeyboard(rows: Array<Array<{ text: string; callback_data?: string; url?: string }>>) {
+  return { inline_keyboard: rows };
+}
+
+export function mainKeyboard() {
+  return inlineKeyboard([
+    [
+      { text: "Статистика", callback_data: "stats" },
+      { text: "Топ лиды", callback_data: "top" },
+    ],
+    [
+      { text: "Статус парсера", callback_data: "status" },
+      { text: "Дайджест", callback_data: "digest" },
+    ],
+    [
+      { text: "Открыть кабинет", url: appUrl("/") },
+    ],
+  ]);
+}
+
+export function leadKeyboard(leadId: string) {
+  return inlineKeyboard([
+    [
+      { text: "Контакты", callback_data: `contact:${leadId}` },
+      { text: "Открыть карточку", url: appUrl(`/demand/?id=${leadId}`) },
+    ],
+  ]);
+}
+
+export function formatLead(lead: {
+  raw_text: string;
+  city?: string | null;
+  district?: string | null;
+  score?: number | null;
+  intent_confidence?: number | null;
+  published_at?: string | null;
+}): string {
+  const location = [lead.city, lead.district].filter(Boolean).join(", ");
+  return [
+    `<b>${escapeHtml(lead.raw_text.slice(0, 220))}</b>`,
+    location ? `Место: ${escapeHtml(location)}` : null,
+    `Score: ${lead.score ?? 0}`,
+    lead.published_at ? `Опубликовано: ${escapeHtml(lead.published_at.slice(0, 16).replace("T", " "))}` : null,
+  ]
+    .filter(Boolean)
+    .join("\n");
+}

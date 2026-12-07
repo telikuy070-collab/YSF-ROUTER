@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Label } from "@/components/ui/Label";
 import { useToast } from "@/components/Toast";
+import { Icon } from "@/components/ui/Icon";
 
 function urlBase64ToUint8Array(base64String: string) {
   const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
@@ -23,6 +24,26 @@ function arrayBufferToBase64(buffer: ArrayBuffer) {
 
 const DEFAULT_RADIUS_KM = 5;
 
+type ParserSettings = {
+  paused: boolean;
+  all_categories: boolean;
+  pages: number;
+  queries: string[];
+  run_requested: boolean;
+  updated_at: string | null;
+};
+
+type CrawlRun = {
+  id: number;
+  status: string;
+  fetched: number;
+  inserted: number;
+  duplicates: number;
+  errors: number;
+  started_at: string;
+  finished_at: string | null;
+};
+
 export default function SettingsPage() {
   const { user, loading: authLoading, signOut, updatePassword } = useAuth();
   const supabase = useSupabase();
@@ -35,6 +56,12 @@ export default function SettingsPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [radiusKm, setRadiusKm] = useState(DEFAULT_RADIUS_KM);
+  const [telegramUsername, setTelegramUsername] = useState("");
+  const [telegramWebhook, setTelegramWebhook] = useState<{ url?: string | null; pending?: number; last_error?: string | null } | null>(null);
+  const [parser, setParser] = useState<ParserSettings | null>(null);
+  const [queriesText, setQueriesText] = useState("");
+  const [parserRuns, setParserRuns] = useState<CrawlRun[]>([]);
+  const [parserSaving, setParserSaving] = useState(false);
 
   const loadUser = useCallback(async () => {
     if (!user) {
@@ -55,7 +82,26 @@ export default function SettingsPage() {
       if (settings?.connected) {
         setTelegramConnected(true);
         setTelegramChatId(settings.chat_id || "");
+        setTelegramUsername(settings.bot_username || "");
+        setTelegramWebhook(settings.webhook || null);
       }
+
+      const { data: parserData } = await supabase
+        .from("parser_settings")
+        .select("paused, all_categories, pages, queries, run_requested, updated_at")
+        .eq("id", 1)
+        .single();
+      if (parserData) {
+        setParser(parserData as ParserSettings);
+        setQueriesText((parserData.queries || []).join("\n"));
+      }
+
+      const { data: runsData } = await supabase
+        .from("crawl_runs")
+        .select("id, status, fetched, inserted, duplicates, errors, started_at, finished_at")
+        .order("started_at", { ascending: false })
+        .limit(5);
+      setParserRuns((runsData || []) as CrawlRun[]);
     } catch (e) {
       console.error(e);
     } finally {
@@ -133,12 +179,17 @@ export default function SettingsPage() {
     if (!telegramBotToken || !telegramChatId) return addToast("Заполните оба поля", "error");
     setSaving(true);
     try {
-      const { error } = await supabase.functions.invoke("telegram_config", {
+      const { data, error } = await supabase.functions.invoke("telegram_config", {
         body: { bot_token: telegramBotToken, chat_id: telegramChatId },
       });
       if (error) throw error;
       setTelegramConnected(true);
-      addToast("Telegram-бот сохранён", "success");
+      setTelegramUsername(data?.bot_username || "");
+      setTelegramWebhook(data?.webhook || null);
+      addToast(
+        data?.webhook_error ? `Бот сохранён, webhook: ${data.webhook_error}` : "Telegram-бот сохранён",
+        data?.webhook_error ? "error" : "success"
+      );
     } catch (e) {
       console.error(e);
       addToast("Ошибка сохранения", "error");
@@ -164,7 +215,7 @@ export default function SettingsPage() {
   const disconnectTelegram = useCallback(async () => {
     try {
       const { error } = await supabase.functions.invoke("telegram_config", {
-        body: { bot_token: null, chat_id: null },
+        body: { action: "disconnect" },
       });
       if (error) throw error;
       setTelegramConnected(false);
@@ -174,6 +225,86 @@ export default function SettingsPage() {
     } catch (e) {
       console.error(e);
       addToast("Ошибка отключения", "error");
+    }
+  }, [supabase, addToast]);
+
+  const saveParser = useCallback(async () => {
+    if (!parser) return;
+    setParserSaving(true);
+    try {
+      const queries = queriesText
+        .split(/[\n,]+/)
+        .map((q) => q.trim())
+        .filter(Boolean);
+      const { error } = await supabase
+        .from("parser_settings")
+        .update({
+          paused: parser.paused,
+          all_categories: parser.all_categories,
+          pages: parser.pages,
+          queries,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", 1);
+      if (error) throw error;
+      setParser({ ...parser, queries });
+      addToast("Настройки парсера сохранены", "success");
+    } catch (e) {
+      addToast(e instanceof Error ? e.message : "Не удалось сохранить настройки", "error");
+    } finally {
+      setParserSaving(false);
+    }
+  }, [parser, queriesText, supabase, addToast]);
+
+  const toggleParserPause = useCallback(async () => {
+    if (!parser) return;
+    const paused = !parser.paused;
+    const { error } = await supabase
+      .from("parser_settings")
+      .update({ paused, updated_at: new Date().toISOString() })
+      .eq("id", 1);
+    if (error) return addToast(error.message, "error");
+    setParser({ ...parser, paused });
+    addToast(paused ? "Парсер на паузе" : "Парсер снова активен", "success");
+  }, [parser, supabase, addToast]);
+
+  const requestParserRun = useCallback(async () => {
+    const { error } = await supabase
+      .from("parser_settings")
+      .update({ run_requested: true, run_requested_at: new Date().toISOString() })
+      .eq("id", 1);
+    if (error) return addToast(error.message, "error");
+    setParser((value) => (value ? { ...value, run_requested: true } : value));
+    addToast("Запуск запрошен: воркер подхватит его при следующем цикле планировщика", "success");
+  }, [supabase, addToast]);
+
+  const resetCursors = useCallback(async () => {
+    if (!window.confirm("Сбросить все курсоры? Следующий запуск заново пройдёт источники.")) return;
+    const { error } = await supabase.rpc("reset_source_cursors");
+    if (error) return addToast(error.message, "error");
+    addToast("Курсоры сброшены, запуск запрошен", "success");
+  }, [supabase, addToast]);
+
+  const setupWebhook = useCallback(async () => {
+    try {
+      const { data, error } = await supabase.functions.invoke("telegram_config", {
+        body: { action: "setup_webhook" },
+      });
+      if (error) throw error;
+      setTelegramWebhook(data?.webhook || null);
+      addToast("Webhook обновлён", "success");
+    } catch (e) {
+      addToast(e instanceof Error ? e.message : "Не удалось обновить webhook", "error");
+    }
+  }, [supabase, addToast]);
+
+  const sendDigest = useCallback(async () => {
+    try {
+      const { error } = await supabase.functions.invoke("telegram_config", { body: { action: "digest" } });
+      if (error) throw error;
+      addToast("Дайджест отправлен в Telegram", "success");
+    } catch (e) {
+      addToast(e instanceof Error ? e.message : "Не удалось отправить дайджест", "error");
     }
   }, [supabase, addToast]);
 
@@ -213,11 +344,25 @@ export default function SettingsPage() {
 
       <Card>
         <CardContent className="space-y-4 p-4">
-          <h2 className="font-medium">Telegram-бот</h2>
-          <p className="text-sm text-muted-foreground">
-            Подключите своего Telegram-бота для получения заявок прямо в чат.
-            Токен хранится на сервере и не попадает в браузер.
-          </p>
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <h2 className="font-medium">Telegram-бот</h2>
+              <p className="text-sm text-muted-foreground">
+                Алерты, дайджест и управление парсером из Telegram.
+              </p>
+            </div>
+            <span
+              className={
+                telegramConnected
+                  ? "inline-flex items-center gap-1 rounded-md bg-emerald-500/10 px-2 py-1 text-[11px] font-medium text-emerald-600"
+                  : "rounded-md bg-muted/10 px-2 py-1 text-[11px] text-muted-foreground"
+              }
+            >
+              <Icon name={telegramConnected ? "check" : "x"} size={12} />
+              {telegramConnected ? "подключён" : "не подключён"}
+            </span>
+          </div>
+
           {!telegramConnected ? (
             <div className="space-y-3">
               <div>
@@ -228,26 +373,149 @@ export default function SettingsPage() {
                 <Label htmlFor="chatId">Chat ID (ваш ID или ID канала)</Label>
                 <Input id="chatId" placeholder="123456789 или @channel" value={telegramChatId} onChange={(e) => setTelegramChatId(e.target.value)} />
               </div>
-              <div className="flex gap-2">
-                <Button onClick={saveTelegram} disabled={!telegramBotToken || !telegramChatId || saving}>
-                  {saving ? "Сохранение..." : "Сохранить"}
-                </Button>
-                <Button variant="secondary" onClick={testTelegram} disabled={!telegramBotToken || !telegramChatId}>
-                  Тест
-                </Button>
-              </div>
+              <p className="text-xs text-muted-foreground">
+                При сохранении бот проверяется через Telegram API и webhook ставится автоматически.
+              </p>
+              <Button onClick={saveTelegram} disabled={!telegramBotToken || !telegramChatId || saving}>
+                {saving ? "Проверка и сохранение..." : "Сохранить и подключить"}
+              </Button>
             </div>
           ) : (
-            <div className="space-y-3">
-              <p className="text-sm">Подключено: <code className="text-xs">{telegramChatId}</code></p>
-              <div className="flex gap-2">
-                <Button variant="secondary" onClick={testTelegram}>Тест</Button>
-                <Button variant="destructive" onClick={disconnectTelegram}>Отключить</Button>
+            <div className="space-y-4">
+              <div className="grid gap-1 text-sm sm:grid-cols-2">
+                <p>Бот: <code className="text-xs">{telegramUsername ? `@${telegramUsername}` : "настроен"}</code></p>
+                <p>Chat ID: <code className="text-xs">{telegramChatId}</code></p>
+                <p className="sm:col-span-2">
+                  Webhook:{" "}
+                  {telegramWebhook?.url ? (
+                    <span className="text-emerald-600">активен</span>
+                  ) : (
+                    <span className="text-amber-600">не установлен</span>
+                  )}
+                  {telegramWebhook?.last_error ? ` · ${telegramWebhook.last_error}` : ""}
+                </p>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Откройте {telegramUsername ? `@${telegramUsername}` : "бота"} в Telegram и нажмите Start, чтобы бот мог писать вам и принимать команды.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <Button variant="secondary" size="sm" onClick={testTelegram}>Тест</Button>
+                <Button variant="secondary" size="sm" onClick={setupWebhook}>Обновить webhook</Button>
+                <Button variant="secondary" size="sm" onClick={sendDigest}>Дайджест</Button>
+                <Button variant="destructive" size="sm" onClick={disconnectTelegram}>Отключить</Button>
+              </div>
+              <div className="rounded-xl border border-border bg-muted/10 p-3 text-xs text-muted-foreground">
+                <p className="font-medium text-foreground">Команды бота</p>
+                <p className="mt-1 font-mono leading-6">
+                  /status · /stats · /top · /digest · /cities · /categories · /pause · /resume
+                </p>
               </div>
             </div>
           )}
         </CardContent>
       </Card>
+
+      {parser && (
+        <Card>
+          <CardContent className="space-y-4 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="font-medium">Парсер Lalafo</h2>
+                <p className="text-sm text-muted-foreground">
+                  Управление матрицей запросов, паузой и курсорами источника.
+                </p>
+              </div>
+              <Button
+                variant={parser.paused ? "primary" : "secondary"}
+                size="sm"
+                onClick={toggleParserPause}
+              >
+                <Icon name={parser.paused ? "check" : "x"} size={14} />
+                {parser.paused ? "Продолжить" : "Пауза"}
+              </Button>
+            </div>
+
+            <div className="grid gap-4 md:grid-cols-2">
+              <div>
+                <Label>Страниц на запрос</Label>
+                <select
+                  value={parser.pages}
+                  onChange={(e) => setParser({ ...parser, pages: Number(e.target.value) })}
+                  className="h-10 w-full rounded-xl border border-border bg-card px-3 text-sm"
+                >
+                  {[1, 2, 3, 4, 5].map((n) => (
+                    <option key={n} value={n}>{n}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <Label>Все категории</Label>
+                <label className="flex h-10 items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={parser.all_categories}
+                    onChange={(e) => setParser({ ...parser, all_categories: e.target.checked })}
+                  />
+                  Собирать general feed
+                </label>
+              </div>
+            </div>
+
+            <div>
+              <Label>Дополнительные запросы</Label>
+              <textarea
+                value={queriesText}
+                onChange={(e) => setQueriesText(e.target.value)}
+                rows={5}
+                placeholder="ищу мастера\nнужен электрик\nтребуется сантехник"
+                className="w-full rounded-xl border border-border bg-card p-3 text-sm"
+              />
+              <p className="mt-1 text-xs text-muted-foreground">
+                По одному запросу в строке. Они добавляются к матрице городов и категорий.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              <Button onClick={saveParser} disabled={parserSaving}>
+                {parserSaving ? "Сохранение..." : "Сохранить настройки"}
+              </Button>
+              <Button variant="secondary" onClick={requestParserRun}>
+                <Icon name="refresh" size={15} />
+                Запросить запуск
+              </Button>
+              <Button variant="ghost" onClick={resetCursors}>
+                Сбросить курсоры
+              </Button>
+              {parser.run_requested && (
+                <span className="self-center text-xs text-amber-600">Запуск запрошен</span>
+              )}
+            </div>
+
+            <div className="border-t border-border pt-3">
+              <p className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">Последние запуски</p>
+              {parserRuns.length === 0 ? (
+                <p className="text-xs text-muted-foreground">Запусков пока нет.</p>
+              ) : (
+                <div className="space-y-1 text-xs">
+                  {parserRuns.slice(0, 4).map((run) => (
+                    <div key={run.id} className="flex flex-wrap items-center justify-between gap-2">
+                      <span className={run.status === "ok" ? "text-emerald-600" : "text-destructive"}>
+                        {run.status}
+                      </span>
+                      <span className="text-muted-foreground">
+                        найдено {run.fetched} · новых {run.inserted} · дублей {run.duplicates} · ошибок {run.errors}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <p className="mt-2 text-[11px] text-muted-foreground">
+                Локальный планировщик запускается каждые 30 минут; запрос на запуск будет обработан в ближайшем цикле.
+              </p>
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       <Card>
         <CardContent className="space-y-3 p-4">

@@ -24,7 +24,7 @@ if (!SUPABASE_URL || !SERVICE_KEY) {
 
 const SOURCE = "lalafo";
 const supabase = createClient(SUPABASE_URL, SERVICE_KEY, { db: { schema: "ysf" } });
-const PAGES = Math.max(1, Number(process.env.LALAFO_PAGES || 1));
+const ENV_PAGES = Math.max(1, Number(process.env.LALAFO_PAGES || 1));
 const QUERY_FILE = process.env.LALAFO_QUERIES_FILE;
 const FILE_QUERIES =
   QUERY_FILE && fs.existsSync(QUERY_FILE) ? JSON.parse(fs.readFileSync(QUERY_FILE, "utf8")) : [];
@@ -105,7 +105,27 @@ const ENV_QUERIES = (process.env.LALAFO_QUERIES || "")
   .split(",")
   .map((q) => q.trim())
   .filter(Boolean);
-const QUERIES = buildQuerySpecs(FILE_QUERIES, ENV_QUERIES);
+const { data: parserSettings } = await supabase
+  .from("parser_settings")
+  .select("paused, all_categories, pages, queries, run_requested")
+  .eq("id", 1)
+  .maybeSingle();
+
+if (parserSettings?.paused) {
+  console.log(JSON.stringify({ skipped: "paused" }));
+  process.exit(0);
+}
+
+const PAGES = Math.max(1, Math.min(10, Number(parserSettings?.pages ?? ENV_PAGES)));
+const ALL_CATEGORIES =
+  parserSettings?.all_categories ?? process.env.LALAFO_ALL_CATEGORIES === "1";
+const SETTINGS_QUERIES = Array.isArray(parserSettings?.queries)
+  ? parserSettings.queries.map((q) => String(q).trim()).filter(Boolean)
+  : [];
+const QUERIES = buildQuerySpecs(FILE_QUERIES, [...ENV_QUERIES, ...SETTINGS_QUERIES]);
+if (parserSettings?.run_requested) {
+  await supabase.from("parser_settings").update({ run_requested: false }).eq("id", 1);
+}
 const DELAY_MS = Number(process.env.LALAFO_DELAY_MS || 1200);
 const MAX_RUNTIME_MS = Number(process.env.LALAFO_MAX_RUNTIME_MS || 5 * 60 * 1000);
 const CONCURRENCY = Math.max(1, Number(process.env.LALAFO_CONCURRENCY || 6));
@@ -443,7 +463,7 @@ let deduped = 0;
 let dedupedSimilar = 0;
 let newest = state?.cursor ? new Date(state.cursor).toISOString() : null;
 const queries = [
-  ...(process.env.LALAFO_ALL_CATEGORIES === "1" ? [{ id: "all", query: "" }] : []),
+  ...(ALL_CATEGORIES ? [{ id: "all", query: "" }] : []),
   ...QUERIES,
 ];
 if (queries.length === 0) queries.push({ id: "all", query: "" });
