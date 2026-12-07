@@ -37,6 +37,8 @@ function helpText(): string {
     "/categories — категории",
     "/pause — пауза парсера",
     "/resume — продолжить",
+    "/chats — чаты userbot",
+    "/addchat @username — добавить чат",
     "/id — chat id",
   ].join("\n");
 }
@@ -71,6 +73,48 @@ async function setPaused(supabase: ReturnType<typeof getSupabaseClient>, paused:
     .eq("id", 1);
 }
 
+function normalizeChatRef(value: string): string {
+  const cleaned = String(value || "")
+    .trim()
+    .replace(/^https?:\/\/t\.me\//i, "")
+    .replace(/^@/, "")
+    .replace(/\/$/, "");
+  return /^-?\d+$/.test(cleaned) ? cleaned : `@${cleaned}`;
+}
+
+async function sendChats(
+  supabase: ReturnType<typeof getSupabaseClient>,
+  token: string,
+  chatId: string
+) {
+  const { data } = await supabase
+    .from("telegram_chats")
+    .select("id, chat_ref, title, enabled, status, last_error")
+    .order("created_at", { ascending: false })
+    .limit(12);
+  if (!data?.length) {
+    await sendMessage(
+      token,
+      chatId,
+      "Чатов пока нет. Добавьте: <code>/addchat @username</code> или через раздел Telegram.",
+      inlineKeyboard([[{ text: "Добавить чат", callback_data: "addchat_help" }]])
+    );
+    return;
+  }
+  const lines = data.map((row) => {
+    const state = row.status === "active" ? "активен" : row.status === "error" ? "ошибка" : row.status;
+    return `${row.enabled ? "Активен" : "Пауза"} · <b>${escapeHtml(row.title || row.chat_ref)}</b> — ${escapeHtml(row.chat_ref)} · ${escapeHtml(state)}`;
+  });
+  const keyboard = inlineKeyboard([
+    ...data.map((row) => [
+      { text: `${row.enabled ? "Пауза" : "Включить"}: ${row.chat_ref}`.slice(0, 60), callback_data: `chat_toggle:${row.id}` },
+      { text: "Удалить", callback_data: `chat_remove:${row.id}` },
+    ]),
+    [{ text: "Добавить чат", callback_data: "addchat_help" }],
+  ]);
+  await sendMessage(token, chatId, "<b>Чаты userbot</b>\n" + lines.join("\n"), keyboard);
+}
+
 async function handleCommand(
   supabase: ReturnType<typeof getSupabaseClient>,
   token: string,
@@ -102,6 +146,29 @@ async function handleCommand(
   if (command === "/resume") {
     await setPaused(supabase, false);
     await sendMessage(token, chatId, "Парсер снова активен.", mainKeyboard());
+    return;
+  }
+  if (command === "/chats") {
+    await sendChats(supabase, token, chatId);
+    return;
+  }
+  if (command === "/addchat") {
+    const ref = fullText.split(/\s+/).slice(1).join(" ");
+    if (!ref) {
+      await sendMessage(token, chatId, "Отправьте: <code>/addchat @username</code> или ссылку t.me.");
+      return;
+    }
+    const chatRef = normalizeChatRef(ref);
+    const { error } = await supabase.from("telegram_chats").upsert(
+      { chat_ref: chatRef, enabled: true, status: "pending", updated_at: new Date().toISOString() },
+      { onConflict: "chat_ref" }
+    );
+    await sendMessage(
+      token,
+      chatId,
+      error ? `Не удалось добавить: ${escapeHtml(error.message)}` : `Чат ${escapeHtml(chatRef)} добавлен. Userbot подключит его в течение 30 секунд.`,
+      mainKeyboard()
+    );
     return;
   }
   if (command === "/id") {
@@ -175,6 +242,51 @@ async function handleCallback(
       await setPaused(supabase, false);
       await sendMessage(token, chatId, "Парсер снова активен.", mainKeyboard());
     }
+    return;
+  }
+
+  if (data === "chats") {
+    await answerCallback(token, callbackId);
+    await sendChats(supabase, token, chatId);
+    return;
+  }
+
+  if (data === "addchat_help") {
+    await answerCallback(token, callbackId);
+    await sendMessage(
+      token,
+      chatId,
+      "Отправьте команду:\n<code>/addchat @username</code>\nили\n<code>/addchat https://t.me/channel</code>",
+      mainKeyboard()
+    );
+    return;
+  }
+
+  if (data.startsWith("chat_toggle:") || data.startsWith("chat_remove:")) {
+    const id = Number(data.split(":")[1]);
+    if (Number.isFinite(id)) {
+      if (data.startsWith("chat_toggle:")) {
+        const { data: row } = await supabase
+          .from("telegram_chats")
+          .select("enabled")
+          .eq("id", id)
+          .maybeSingle();
+        if (row) {
+          await supabase
+            .from("telegram_chats")
+            .update({
+              enabled: !row.enabled,
+              status: row.enabled ? "disabled" : "pending",
+              updated_at: new Date().toISOString(),
+            })
+            .eq("id", id);
+        }
+      } else {
+        await supabase.from("telegram_chats").delete().eq("id", id);
+      }
+    }
+    await answerCallback(token, callbackId);
+    await sendChats(supabase, token, chatId);
     return;
   }
 

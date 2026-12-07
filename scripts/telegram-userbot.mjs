@@ -38,8 +38,7 @@ if (!SUPABASE_URL || !SERVICE_KEY) {
   process.exit(1);
 }
 if (!CHATS.length && !ALL_CHATS) {
-  console.error("Set TELEGRAM_CHATS=@chat1,@chat2 or TELEGRAM_ALL_CHATS=1 in .env.telegram.local");
-  process.exit(1);
+  console.warn("No TELEGRAM_CHATS yet. Add chats in the Telegram page or via /addchat; userbot will sync them.");
 }
 
 const supabase = createClient(SUPABASE_URL, SERVICE_KEY, { db: { schema: "ysf" } });
@@ -227,45 +226,108 @@ async function storeMessage(event, chatInfo) {
 }
 
 await client.connect();
-const entities = [];
+let chatMap = new Map();
+let syncing = false;
+let seeded = false;
 
-if (ALL_CHATS) {
-  const dialogs = await client.getDialogs({ limit: 200 });
-  for (const dialog of dialogs) {
-    if (dialog.isGroup || dialog.isChannel) entities.push(dialog.entity);
-  }
-} else {
-  for (const value of CHATS) {
-    try {
-      entities.push(await client.getEntity(value));
-    } catch (e) {
-      console.warn(`chat ${value}: ${e.message}`);
+function normalizeRef(value) {
+  const cleaned = String(value || "")
+    .trim()
+    .replace(/^https?:\/\/t\.me\//i, "")
+    .replace(/^@/, "")
+    .replace(/\/$/, "");
+  return /^-?\d+$/.test(cleaned) ? cleaned : `@${cleaned}`;
+}
+
+async function seedEnvChats() {
+  if (seeded || !CHATS.length) return;
+  seeded = true;
+  await supabase.from("telegram_chats").upsert(
+    CHATS.map((chat_ref) => ({
+      chat_ref: normalizeRef(chat_ref),
+      enabled: true,
+      status: "pending",
+      updated_at: new Date().toISOString(),
+    })),
+    { onConflict: "chat_ref", ignoreDuplicates: true }
+  );
+}
+
+async function syncChats() {
+  if (syncing) return;
+  syncing = true;
+  try {
+    await seedEnvChats();
+    let { data: rows, error } = await supabase
+      .from("telegram_chats")
+      .select("id, chat_ref, chat_id, username, title, enabled")
+      .eq("enabled", true);
+    if (error) throw error;
+    if (!rows?.length && CHATS.length) {
+      seeded = false;
+      await seedEnvChats();
+      ({ data: rows } = await supabase
+        .from("telegram_chats")
+        .select("id, chat_ref, chat_id, username, title, enabled")
+        .eq("enabled", true));
     }
-  }
-}
 
-const chatMap = new Map();
-for (const entity of entities) {
-  chatMap.set(String(entity.id), {
-    id: entity.id,
-    title: entity.title || entity.username || String(entity.id),
-    username: entity.username || null,
-  });
-}
-
-console.log(`Monitoring ${chatMap.size} Telegram chats`);
-for (const info of chatMap.values()) {
-  if (HISTORY_LIMIT > 0) {
-    try {
-      const history = await client.getMessages(info.id, { limit: HISTORY_LIMIT });
-      for (const message of [...history].reverse()) {
-        await storeMessage({ message }, info);
+    const next = new Map();
+    for (const row of rows || []) {
+      const info = {
+        id: row.chat_id || row.chat_ref,
+        dbId: row.id,
+        title: row.title || row.chat_ref,
+        username: row.username || null,
+      };
+      try {
+        const entity = await client.getEntity(row.chat_id || row.chat_ref);
+        info.id = entity.id;
+        info.title = entity.title || entity.username || String(entity.id);
+        info.username = entity.username || null;
+        next.set(String(entity.id), info);
+        await supabase
+          .from("telegram_chats")
+          .update({
+            chat_id: String(entity.id),
+            username: info.username,
+            title: info.title,
+            status: "active",
+            last_error: null,
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", row.id);
+      } catch (e) {
+        console.warn(`chat ${row.chat_ref}: ${e.message}`);
+        await supabase
+          .from("telegram_chats")
+          .update({ status: "error", last_error: e.message, updated_at: new Date().toISOString() })
+          .eq("id", row.id);
+        continue;
       }
-    } catch (e) {
-      console.warn(`history ${info.title}: ${e.message}`);
+
+      if (!chatMap.has(String(info.id)) && HISTORY_LIMIT > 0) {
+        try {
+          const history = await client.getMessages(info.id, { limit: HISTORY_LIMIT });
+          for (const message of [...history].reverse()) {
+            await storeMessage({ message }, info);
+          }
+        } catch (e) {
+          console.warn(`history ${info.title}: ${e.message}`);
+        }
+      }
     }
+    chatMap = next;
+    console.log(`Monitoring ${chatMap.size} Telegram chats (DB sync)`);
+  } catch (e) {
+    console.error(`telegram_chats sync: ${e.message}`);
+  } finally {
+    syncing = false;
   }
 }
+
+await syncChats();
+setInterval(syncChats, 30000);
 
 client.addEventHandler(async (event) => {
   const info = chatMap.get(String(event.chatId));

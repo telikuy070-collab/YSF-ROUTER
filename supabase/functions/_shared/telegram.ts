@@ -93,6 +93,10 @@ export function mainKeyboard() {
       { text: "Дайджест", callback_data: "digest" },
     ],
     [
+      { text: "Чаты", callback_data: "chats" },
+      { text: "Добавить чат", callback_data: "addchat_help" },
+    ],
+    [
       { text: "Открыть кабинет", url: appUrl("/") },
     ],
   ]);

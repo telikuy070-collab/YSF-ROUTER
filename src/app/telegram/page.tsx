@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useSupabase } from "@/components/SupabaseProvider";
+import { useToast } from "@/components/Toast";
 import Link from "next/link";
 import { formatDistanceToNow } from "date-fns";
 import { ru } from "date-fns/locale";
@@ -16,6 +18,11 @@ export default function TelegramPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
+  const supabase = useSupabase();
+  const { addToast } = useToast();
+  const [chats, setChats] = useState<Array<{ id: number; chat_ref: string; title: string | null; enabled: boolean; status: string; last_error: string | null; last_message_at: string | null }>>([]);
+  const [chatRef, setChatRef] = useState("");
+  const [chatSaving, setChatSaving] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -29,9 +36,63 @@ export default function TelegramPage() {
     }
   }, []);
 
+  const loadChats = useCallback(async () => {
+    const { data, error } = await supabase
+      .from("telegram_chats")
+      .select("id, chat_ref, title, enabled, status, last_error, last_message_at")
+      .order("created_at", { ascending: false });
+    if (error) {
+      addToast(error.message, "error");
+      return;
+    }
+    setChats(data || []);
+  }, [supabase, addToast]);
+
   useEffect(() => {
     load();
-  }, [load]);
+    loadChats();
+  }, [load, loadChats]);
+
+  async function addChat(event: React.FormEvent) {
+    event.preventDefault();
+    const raw = chatRef.trim();
+    if (!raw) return;
+    const cleaned = raw.replace(/^https?:\/\/t\.me\//i, "").replace(/^@/, "").replace(/\/$/, "");
+    const ref = /^-?\d+$/.test(cleaned) ? cleaned : `@${cleaned}`;
+    setChatSaving(true);
+    try {
+      const { error } = await supabase.from("telegram_chats").upsert(
+        { chat_ref: ref, status: "pending", enabled: true, updated_at: new Date().toISOString() },
+        { onConflict: "chat_ref" }
+      );
+      if (error) throw error;
+      setChatRef("");
+      addToast("Чат добавлен. Userbot подключит его при следующей синхронизации", "success");
+      await loadChats();
+    } catch (e) {
+      addToast(e instanceof Error ? e.message : "Не удалось добавить чат", "error");
+    } finally {
+      setChatSaving(false);
+    }
+  }
+
+  async function toggleChat(chat: (typeof chats)[number]) {
+    const enabled = !chat.enabled;
+    const { error } = await supabase
+      .from("telegram_chats")
+      .update({ enabled, status: enabled ? "pending" : "disabled", updated_at: new Date().toISOString() })
+      .eq("id", chat.id);
+    if (error) return addToast(error.message, "error");
+    await loadChats();
+  }
+
+  async function removeChat(chat: (typeof chats)[number]) {
+    if (!window.confirm(`Удалить чат ${chat.chat_ref}?`)) return;
+    const { error } = await supabase.from("telegram_chats").delete().eq("id", chat.id);
+    if (error) return addToast(error.message, "error");
+    addToast("Чат удалён", "success");
+    await loadChats();
+  }
 
   const filtered = useMemo(() => {
     const needle = search.trim().toLowerCase();
@@ -85,6 +146,69 @@ export default function TelegramPage() {
           </Card>
         ))}
       </div>
+
+      <Card className="mb-5">
+        <CardContent className="space-y-4 p-4">
+          <div>
+            <h2 className="font-medium">Чаты userbot</h2>
+            <p className="text-xs text-muted-foreground">
+              Добавь @username, ссылку t.me или числовой id. Аккаунт userbot должен быть участником чата.
+            </p>
+          </div>
+          <form onSubmit={addChat} className="flex flex-col gap-2 sm:flex-row">
+            <Input
+              value={chatRef}
+              onChange={(e) => setChatRef(e.target.value)}
+              placeholder="@group, https://t.me/channel или -100..."
+              className="flex-1"
+            />
+            <Button type="submit" disabled={!chatRef.trim() || chatSaving}>
+              <Icon name="send" size={15} />
+              {chatSaving ? "Добавление..." : "Добавить чат"}
+            </Button>
+          </form>
+
+          {chats.length === 0 ? (
+            <p className="text-xs text-muted-foreground">Чатов пока нет.</p>
+          ) : (
+            <div className="space-y-2">
+              {chats.map((chat) => (
+                <div key={chat.id} className="flex flex-wrap items-center gap-2 rounded-lg bg-muted/10 px-3 py-2">
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium">{chat.title || chat.chat_ref}</p>
+                    <p className="truncate text-[11px] text-muted-foreground">{chat.chat_ref}</p>
+                    {chat.last_error && <p className="truncate text-[11px] text-destructive">{chat.last_error}</p>}
+                  </div>
+                  <span
+                    className={
+                      chat.status === "active"
+                        ? "rounded-md bg-emerald-500/10 px-2 py-1 text-[10px] text-emerald-600"
+                        : chat.status === "error"
+                          ? "rounded-md bg-destructive/10 px-2 py-1 text-[10px] text-destructive"
+                          : "rounded-md bg-muted/10 px-2 py-1 text-[10px] text-muted-foreground"
+                    }
+                  >
+                    {chat.status}
+                  </span>
+                  <Button variant="ghost" size="sm" onClick={() => toggleChat(chat)}>
+                    {chat.enabled ? "Пауза" : "Включить"}
+                  </Button>
+                  <Button variant="ghost" size="sm" onClick={() => removeChat(chat)}>
+                    Удалить
+                  </Button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="rounded-lg border border-border bg-muted/10 p-3 text-xs leading-6 text-muted-foreground">
+            <p className="font-medium text-foreground">Подключение userbot</p>
+            <p>1. `npm run telegram:login` — API ID/hash, телефон, код, 2FA.</p>
+            <p>2. `npm run telegram:watch` — слушает добавленные чаты.</p>
+            <p>3. Админ-права не нужны; аккаунт должен быть участником.</p>
+          </div>
+        </CardContent>
+      </Card>
 
       <Card className="mb-5">
         <CardContent className="p-3 md:p-4">
