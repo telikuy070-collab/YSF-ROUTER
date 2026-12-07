@@ -10,9 +10,10 @@ import { Icon } from "@/components/ui/Icon";
 import { BrandMark } from "@/components/BrandMark";
 
 export function LoginPanel() {
-  const { signIn } = useAuth();
+  const { signInWithPassword } = useAuth();
   const [email, setEmail] = useState("");
-  const [sent, setSent] = useState(false);
+  const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -21,10 +22,10 @@ export function LoginPanel() {
     setLoading(true);
     setError(null);
     try {
-      await signIn(email.trim());
-      setSent(true);
+      await signInWithPassword(email.trim(), password);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Не удалось отправить ссылку");
+      const message = e instanceof Error ? e.message : "Не удалось войти";
+      setError(/invalid login/i.test(message) ? "Неверный email или пароль" : message);
     } finally {
       setLoading(false);
     }
@@ -42,31 +43,47 @@ export function LoginPanel() {
             </div>
           </div>
 
-          {sent ? (
-            <div className="rounded-xl border border-border bg-muted/10 p-4 text-sm">
-              Ссылка для входа отправлена на <span className="font-medium">{email}</span>. Откройте её в этом
-              браузере.
+          <form onSubmit={submit} className="space-y-4">
+            <div>
+              <Label htmlFor="lead-email">Email</Label>
+              <Input
+                id="lead-email"
+                type="email"
+                autoComplete="username"
+                placeholder="owner@example.com"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                required
+              />
             </div>
-          ) : (
-            <form onSubmit={submit} className="space-y-4">
-              <div>
-                <Label htmlFor="lead-email">Email</Label>
+            <div>
+              <Label htmlFor="lead-password">Пароль</Label>
+              <div className="relative">
                 <Input
-                  id="lead-email"
-                  type="email"
-                  autoComplete="email"
-                  placeholder="owner@example.com"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
+                  id="lead-password"
+                  type={showPassword ? "text" : "password"}
+                  autoComplete="current-password"
+                  placeholder="Введите пароль"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className="pr-11"
                   required
                 />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((value) => !value)}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-2 text-muted-foreground hover:bg-muted/20 hover:text-foreground"
+                  aria-label={showPassword ? "Скрыть пароль" : "Показать пароль"}
+                >
+                  <Icon name={showPassword ? "eye-off" : "eye"} size={16} />
+                </button>
               </div>
-              {error && <p className="text-sm text-destructive">{error}</p>}
-              <Button type="submit" className="w-full" disabled={loading}>
-                {loading ? "Отправка..." : "Получить ссылку"}
-              </Button>
-            </form>
-          )}
+            </div>
+            {error && <p className="text-sm text-destructive">{error}</p>}
+            <Button type="submit" className="w-full" disabled={loading}>
+              {loading ? "Вход..." : "Войти"}
+            </Button>
+          </form>
         </CardContent>
       </Card>
     </div>

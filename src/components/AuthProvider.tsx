@@ -7,7 +7,8 @@ import type { User } from "@supabase/supabase-js";
 const AuthContext = createContext<{
   user: User | null;
   loading: boolean;
-  signIn: (email: string) => Promise<void>;
+  signInWithPassword: (email: string, password: string) => Promise<void>;
+  updatePassword: (password: string) => Promise<void>;
   signOut: () => Promise<void>;
 } | null>(null);
 
@@ -38,10 +39,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [supabase]);
 
-  const signIn = async (email: string) => {
-    const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
-    const emailRedirectTo = typeof window !== "undefined" ? `${window.location.origin}${basePath}/` : undefined;
-    const { error } = await supabase.auth.signInWithOtp({ email, options: { emailRedirectTo } });
+  const signInWithPassword = async (email: string, password: string) => {
+    const { error } = await supabase.auth.signInWithPassword({ email, password });
+    if (error) throw error;
+  };
+
+  const updatePassword = async (password: string) => {
+    const { error } = await supabase.auth.updateUser({ password });
     if (error) throw error;
   };
 
@@ -51,7 +55,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, signIn, signOut }}>
+    <AuthContext.Provider value={{ user, loading, signInWithPassword, updatePassword, signOut }}>
       {children}
     </AuthContext.Provider>
   );

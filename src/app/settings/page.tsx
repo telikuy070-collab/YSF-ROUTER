@@ -24,7 +24,7 @@ function arrayBufferToBase64(buffer: ArrayBuffer) {
 const DEFAULT_RADIUS_KM = 5;
 
 export default function SettingsPage() {
-  const { user, loading: authLoading, signOut } = useAuth();
+  const { user, loading: authLoading, signOut, updatePassword } = useAuth();
   const supabase = useSupabase();
   const { addToast } = useToast();
   const [pushEnabled, setPushEnabled] = useState(false);
@@ -269,21 +269,22 @@ export default function SettingsPage() {
         </CardContent>
       </Card>
 
-      {user ? (
+      {user && (
         <Card>
-          <CardContent className="space-y-3 p-4">
-            <h2 className="font-medium">Аккаунт</h2>
-            <p className="text-sm">Email: {user.email || "не указан"}</p>
-            <Button variant="secondary" onClick={() => signOut()}>
-              Выйти
-            </Button>
-          </CardContent>
-        </Card>
-      ) : (
-        <Card>
-          <CardContent className="p-6 text-center">
-            <p className="text-muted-foreground mb-4">Войдите, чтобы управлять настройками</p>
-            <EmailSignInForm onSuccess={() => {}} />
+          <CardContent className="space-y-4 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="font-medium">Аккаунт</h2>
+                <p className="text-sm text-muted-foreground">Email: {user.email || "не указан"}</p>
+              </div>
+              <Button variant="secondary" size="sm" onClick={() => signOut()}>
+                Выйти
+              </Button>
+            </div>
+            <div className="border-t border-border pt-4">
+              <h3 className="text-sm font-medium">Сменить пароль</h3>
+              <PasswordChangeForm updatePassword={updatePassword} addToast={addToast} />
+            </div>
           </CardContent>
         </Card>
       )}
@@ -291,33 +292,64 @@ export default function SettingsPage() {
   );
 }
 
-function EmailSignInForm({ onSuccess }: { onSuccess: () => void }) {
-  const { signIn } = useAuth();
-  const { addToast } = useToast();
-  const [email, setEmail] = useState("");
+function PasswordChangeForm({
+  updatePassword,
+  addToast,
+}: {
+  updatePassword: (password: string) => Promise<void>;
+  addToast: (message: string, variant?: "success" | "error") => void;
+}) {
+  const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
   const [loading, setLoading] = useState(false);
 
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    if (!email) return addToast("Введите email", "error");
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    if (password.length < 8) {
+      addToast("Пароль должен быть не короче 8 символов", "error");
+      return;
+    }
+    if (password !== confirm) {
+      addToast("Пароли не совпадают", "error");
+      return;
+    }
     setLoading(true);
     try {
-      await signIn(email);
-      addToast("Проверьте почту для входа", "success");
-      onSuccess();
+      await updatePassword(password);
+      setPassword("");
+      setConfirm("");
+      addToast("Пароль обновлён", "success");
     } catch (e) {
-      console.error(e);
-      addToast("Ошибка входа", "error");
+      addToast(e instanceof Error ? e.message : "Не удалось обновить пароль", "error");
     } finally {
       setLoading(false);
     }
   }
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-2 max-w-xs mx-auto">
-      <Input type="email" placeholder="email@example.com" value={email} onChange={(e) => setEmail(e.target.value)} required />
-      <Button type="submit" disabled={loading} className="w-full">
-        {loading ? "Отправка..." : "Войти по email"}
+    <form onSubmit={submit} className="mt-2 space-y-2">
+      <div className="grid gap-2 sm:grid-cols-2">
+        <Input
+          type="password"
+          autoComplete="new-password"
+          placeholder="Новый пароль"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          required
+          minLength={8}
+        />
+        <Input
+          type="password"
+          autoComplete="new-password"
+          placeholder="Повторите пароль"
+          value={confirm}
+          onChange={(e) => setConfirm(e.target.value)}
+          required
+          minLength={8}
+        />
+      </div>
+      <Button type="submit" size="sm" disabled={loading}>
+        {loading ? "Сохранение..." : "Обновить пароль"}
       </Button>
     </form>
   );
