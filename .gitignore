@@ -56,3 +56,6 @@ supabase/.branches/
 .vscode/
 *.swp
 *.swo
+
+# agent manager worktrees
+.kilo/

@@ -26,10 +26,8 @@ await client.start({
   onError: (error) => console.error(error.message),
 });
 
-const chats = (process.env.TELEGRAM_CHATS || (await rl.question("Chats/usernames comma-separated (optional): ")))
-  .split(",")
-  .map((s) => s.trim())
-  .filter(Boolean);
+const chatsInput = process.env.TELEGRAM_CHATS || (await rl.question("Chats/usernames comma-separated (optional, can add later via UI or bot): "));
+const chats = chatsInput.split(",").map((s) => s.trim()).filter(Boolean);
 
 const lines = [
   `TELEGRAM_API_ID=${apiId}`,
@@ -42,3 +40,4 @@ fs.writeFileSync(ENV_FILE, lines.join("\n") + "\n", "utf8");
 await client.disconnect();
 rl.close();
 console.log(`Session saved to ${ENV_FILE}. Run: npm run telegram:watch`);
+console.log("Chats can be added later via the Telegram page or /addchat command.");

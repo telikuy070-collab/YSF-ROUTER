@@ -4,7 +4,7 @@
 
 Бренд-система: [BRAND.md](BRAND.md).
 
-Внутренний PWA-инструмент для одного пользователя: собирает спрос, показывает лиды с контактами и геолокацией. Публичной доски, формы и регистрации нет. Frontend — Next.js App Router (static export), backend — выделенный Supabase-проект.
+Внутренний PWA-инструмент для одного пользователя: радар спроса на цифровые услуги в СНГ. Собирает demand-лиды с контактами, бюджетом и источником. Публичной доски, формы и регистрации нет. Frontend — Next.js App Router (static export), backend — выделенный Supabase-проект.
 
 ## Production
 
@@ -16,7 +16,7 @@
 
 Бот: `@Chsvrouterbot`.
 
-Команды: `/status`, `/stats`, `/top`, `/digest`, `/cities`, `/categories`, `/pause`, `/resume`, `/id`.
+Команды: `/status`, `/stats [all|web|telegram]`, `/top`, `/digest`, `/countries`, `/categories`, `/pause`, `/resume`, `/id`.
 Кнопки под сообщениями: статистика, топ лидов, статус, дайджест, пауза/продолжить, чаты, добавить чат, открыть кабинет, контакты лида.
 
 Команды чатов: `/chats`, `/addchat @username`. Добавлять можно также на странице `/telegram`.
@@ -32,6 +32,10 @@ npm run telegram:watch   # слушает чаты из БД
 ```
 
 Userbot работает от твоего аккаунта, должен быть участником чатов. Админ-права не нужны. Чаты добавляются в `/telegram` или ботом через `/addchat @username`; userbot подхватывает их автоматически. Лиды пишутся с `source=telegram` и показываются отдельно в разделе `/telegram`.
+
+## Источники
+
+Рабочие: Telegram userbot и локальный FL.ru worker (residential IP). Kwork, Habr Freelance, Weblancer, Freelancehunt и hh.ru отключены с реальными ошибками 403/без публичных карточек. Управление — `/sources`, добавление Telegram-чатов — `/telegram` или бот.
 
 ## Управление парсером
 

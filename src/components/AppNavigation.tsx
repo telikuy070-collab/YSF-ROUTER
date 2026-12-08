@@ -8,7 +8,8 @@ import { BrandMark } from "@/components/BrandMark";
 
 const tabs: { href: string; label: string; icon: IconName }[] = [
   { href: "/", label: "Лиды", icon: "inbox" },
-  { href: "/map", label: "Карта", icon: "map" },
+  { href: "/telegram", label: "Telegram", icon: "send" },
+  { href: "/sources", label: "Источники", icon: "database" },
   { href: "/settings", label: "Настройки", icon: "settings" },
 ];
 

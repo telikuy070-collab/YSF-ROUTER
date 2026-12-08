@@ -1,81 +1,175 @@
 import { escapeHtml, formatLead } from "./telegram.ts";
 
 type Sb = ReturnType<typeof import("./supabase.ts").getSupabaseClient>;
+type SourceFilter = "all" | "web" | "telegram";
 
-export async function getLeadStats(supabase: Sb) {
-  const [total, demand, qualified, withPhone, lastRun] = await Promise.all([
-    supabase.from("leads").select("*", { count: "exact", head: true }),
-    supabase.from("leads").select("*", { count: "exact", head: true }).eq("intent", "demand"),
-    supabase
-      .from("leads")
-      .select("*", { count: "exact", head: true })
-      .eq("intent", "demand")
-      .eq("status", "qualified"),
-    supabase
-      .from("lead_contacts")
-      .select("*", { count: "exact", head: true })
-      .eq("kind", "phone"),
+function applySourceFilter(query: any, source: SourceFilter) {
+  const base = query.neq("status", "archived");
+  if (source === "telegram") return base.eq("source", "telegram");
+  if (source === "web") return base.neq("source", "telegram").neq("source", "lalafo");
+  return base.neq("source", "lalafo");
+}
+
+export async function getLeadStats(supabase: Sb, source: SourceFilter = "all") {
+  const [total, demand, qualified, withPhone, lastRunWeb, lastRunTelegram, lastRunAll] = await Promise.all([
+    applySourceFilter(supabase.from("leads").select("*", { count: "exact", head: true }), source),
+    applySourceFilter(
+      supabase.from("leads").select("*", { count: "exact", head: true }).eq("intent", "demand"),
+      source
+    ),
+    applySourceFilter(
+      supabase
+        .from("leads")
+        .select("*", { count: "exact", head: true })
+        .eq("intent", "demand")
+        .eq("status", "qualified"),
+      source
+    ),
+    supabase.from("lead_contacts").select("lead_id", { count: "exact", head: true }).eq("kind", "phone"),
     supabase
       .from("crawl_runs")
-      .select("status, fetched, inserted, duplicates, errors, finished_at")
+      .select("status, fetched, inserted, duplicates, errors, finished_at, source")
+      .neq("source", "telegram")
+      .neq("source", "lalafo")
+      .order("started_at", { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+    supabase
+      .from("crawl_runs")
+      .select("status, fetched, inserted, duplicates, errors, finished_at, source")
+      .eq("source", "telegram")
+      .order("started_at", { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+    supabase
+      .from("crawl_runs")
+      .select("status, fetched, inserted, duplicates, errors, finished_at, source")
       .order("started_at", { ascending: false })
       .limit(1)
       .maybeSingle(),
   ]);
+
+  const lastRun = source === "all" ? lastRunAll.data : source === "web" ? lastRunWeb.data : lastRunTelegram.data;
+
   return {
     total: total.count || 0,
     demand: demand.count || 0,
     qualified: qualified.count || 0,
     phones: withPhone.count || 0,
-    lastRun: lastRun.data,
+    lastRun,
+    lastRunWeb: lastRunWeb.data,
+    lastRunTelegram: lastRunTelegram.data,
   };
 }
 
-export async function getTopLeads(supabase: Sb, limit = 5) {
-  const { data } = await supabase
+export async function getTopLeads(supabase: Sb, limit = 5, source: SourceFilter = "all") {
+  let query = supabase
     .from("leads")
-    .select("id, raw_text, city, district, score, published_at, lead_contacts(kind, value)")
+    .select("id, raw_text, city, district, score, published_at, source, digital_category_id, summary, lead_contacts(kind, value)")
     .eq("intent", "demand")
     .neq("status", "archived")
     .order("score", { ascending: false })
     .order("published_at", { ascending: false, nullsFirst: false })
     .limit(limit);
+
+  query = applySourceFilter(query, source);
+  const { data } = await query;
   return data || [];
 }
 
 export async function getLeadById(supabase: Sb, id: string) {
   const { data } = await supabase
     .from("leads")
-    .select("id, raw_text, city, district, score, published_at, lead_contacts(kind, value)")
+    .select("id, raw_text, city, district, score, published_at, source, summary, lead_contacts(kind, value)")
     .eq("id", id)
     .maybeSingle();
   return data;
 }
 
-export function statsText(stats: Awaited<ReturnType<typeof getLeadStats>>): string {
-  const last = stats.lastRun;
-  return [
+export async function getCountries(supabase: Sb, source: SourceFilter = "all", limit = 15) {
+  let query = supabase.from("leads").select("country").eq("intent", "demand").limit(5000);
+  query = applySourceFilter(query, source);
+  const { data } = await query;
+  const counts = new Map<string, number>();
+  for (const row of data || []) {
+    const country = row.country || "Не указано";
+    counts.set(country, (counts.get(country) || 0) + 1);
+  }
+  return [...counts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, limit)
+    .map(([country, count]) => `${escapeHtml(country)}: <b>${count}</b>`);
+}
+
+export async function getCategories(supabase: Sb, source: SourceFilter = "all") {
+  const [{ data: leads }, { data: categories }] = await Promise.all([
+    (async () => {
+      let query = supabase.from("leads").select("digital_category_id").eq("intent", "demand").limit(5000);
+      query = applySourceFilter(query, source);
+      return query;
+    })(),
+    supabase.from("digital_categories").select("id, name"),
+  ]);
+  const names = new Map((categories || []).map((c) => [c.id, c.name]));
+  const counts = new Map<string, number>();
+  for (const row of leads || []) {
+    const name = (row.digital_category_id && names.get(row.digital_category_id)) || "Без категории";
+    counts.set(name, (counts.get(name) || 0) + 1);
+  }
+  return [...counts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .map(([name, count]) => `${escapeHtml(name)}: <b>${count}</b>`);
+}
+
+function parserLine(run: {
+  status: string;
+  fetched: number;
+  inserted: number;
+  duplicates: number;
+  errors: number;
+  finished_at: string | null;
+}): string {
+  const statusText = run.status === "running" ? "идёт сейчас" : run.status === "ok" ? "успешно" : "ошибка";
+  return `<b>${statusText}</b> · найдено ${run.fetched} · новых ${run.inserted} · дублей ${run.duplicates} · ошибок ${run.errors}`;
+}
+
+export function statsText(stats: Awaited<ReturnType<typeof getLeadStats>>, source: SourceFilter = "all"): string {
+  const lines = [
     "<b>YSF Router</b>",
     `Всего лидов: <b>${stats.total}</b>`,
     `Спрос: <b>${stats.demand}</b>`,
     `Готовы к работе: <b>${stats.qualified}</b>`,
     `Телефонов: <b>${stats.phones}</b>`,
-    last
-      ? `Парсер: <b>${escapeHtml(last.status)}</b> · найдено ${last.fetched} · новых ${last.inserted} · ошибок ${last.errors}`
-      : "Парсер: нет запусков",
-  ].join("\n");
+  ];
+
+  if (source === "all") {
+    if (stats.lastRunWeb) lines.push(`Веб-источники: ${parserLine(stats.lastRunWeb)}`);
+    if (stats.lastRunTelegram) lines.push(`Telegram: ${parserLine(stats.lastRunTelegram)}`);
+    if (!stats.lastRunWeb && !stats.lastRunTelegram) lines.push("Источники: нет запусков");
+  } else if (stats.lastRun) {
+    lines.push(`Источник: ${parserLine(stats.lastRun)}`);
+  } else {
+    lines.push("Источник: нет запусков");
+  }
+
+  return lines.join("\n");
 }
 
-export function digestText(stats: Awaited<ReturnType<typeof getLeadStats>>, leads: Awaited<ReturnType<typeof getTopLeads>>): string {
-  const lines = [statsText(stats), ""];
+export function digestText(
+  stats: Awaited<ReturnType<typeof getLeadStats>>,
+  leads: Awaited<ReturnType<typeof getTopLeads>>,
+  source: SourceFilter = "all"
+): string {
+  const lines = [statsText(stats, source), ""];
   if (!leads.length) {
     lines.push("Свежих лидов нет.");
   } else {
     lines.push("<b>Топ спроса</b>");
     leads.forEach((lead, index) => {
       const location = [lead.city, lead.district].filter(Boolean).join(", ");
+      const label = lead.source === "telegram" ? "Telegram" : String(lead.source || "web").toUpperCase();
       lines.push(
-        `${index + 1}. ${escapeHtml(lead.raw_text.slice(0, 120))}${location ? ` — ${escapeHtml(location)}` : ""}`
+        `${index + 1}. ${escapeHtml(lead.raw_text.slice(0, 120))}${location ? ` — ${escapeHtml(location)}` : ""} [${escapeHtml(label)}]`
       );
     });
   }

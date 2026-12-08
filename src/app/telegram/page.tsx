@@ -13,6 +13,11 @@ import { Input } from "@/components/ui/Input";
 import { Icon } from "@/components/ui/Icon";
 import type { Lead } from "@/lib/types";
 
+function sourceLabel(source: string) {
+  if (!source) return "Источник";
+  return source.charAt(0).toUpperCase() + source.slice(1);
+}
+
 export default function TelegramPage() {
   const [leads, setLeads] = useState<Lead[]>([]);
   const [loading, setLoading] = useState(true);
@@ -23,6 +28,7 @@ export default function TelegramPage() {
   const [chats, setChats] = useState<Array<{ id: number; chat_ref: string; title: string | null; enabled: boolean; status: string; last_error: string | null; last_message_at: string | null }>>([]);
   const [chatRef, setChatRef] = useState("");
   const [chatSaving, setChatSaving] = useState(false);
+  const [copied, setCopied] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -94,6 +100,52 @@ export default function TelegramPage() {
     await loadChats();
   }
 
+  async function copyContact(value: string) {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied(value);
+      setTimeout(() => setCopied(null), 1500);
+    } catch {
+      setCopied(null);
+    }
+  }
+
+  function exportCsv() {
+    const escape = (value: unknown) => `"${String(value ?? "").replace(/"/g, '""')}"`;
+    const header = ["id", "source", "url", "intent", "score", "status", "city", "district", "phone", "telegram", "whatsapp", "email", "text"];
+    const lines = [header.join(",")];
+    for (const lead of leads) {
+      const contacts = lead.contacts || [];
+      const byKind = (kind: string) => contacts.filter((c) => c.kind === kind).map((c) => c.value).join("; ");
+      lines.push(
+        [
+          lead.id,
+          lead.source,
+          lead.url,
+          lead.intent,
+          lead.score,
+          lead.status,
+          lead.city,
+          lead.district,
+          byKind("phone"),
+          byKind("telegram"),
+          byKind("whatsapp"),
+          byKind("email"),
+          lead.raw_text,
+        ]
+          .map(escape)
+          .join(",")
+      );
+    }
+    const blob = new Blob(["\uFEFF" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `ysf-telegram-leads-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
   const filtered = useMemo(() => {
     const needle = search.trim().toLowerCase();
     if (!needle) return leads;
@@ -103,6 +155,7 @@ export default function TelegramPage() {
   }, [leads, search]);
 
   const withPhone = leads.filter((lead) => (lead.contacts || []).some((c) => c.kind === "phone")).length;
+  const citiesCount = new Set(leads.map((l) => l.city).filter(Boolean)).size;
 
   return (
     <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-5 md:px-6 md:py-8">
@@ -118,6 +171,10 @@ export default function TelegramPage() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <Button variant="secondary" size="sm" onClick={exportCsv}>
+            <Icon name="download" size={16} />
+            CSV
+          </Button>
           <Button variant="secondary" size="sm" onClick={load} disabled={loading}>
             <Icon name="refresh" size={16} className={loading ? "animate-spin" : undefined} />
             Обновить
@@ -132,11 +189,11 @@ export default function TelegramPage() {
         </div>
       </div>
 
-      <div className="mb-5 grid grid-cols-2 gap-3 md:grid-cols-3">
+      <div className="mb-5 grid grid-cols-2 gap-3 md:grid-cols-4">
         {[
-          ["Лидов", leads.length],
+          ["Лидов (Telegram)", leads.length],
           ["С телефоном", withPhone],
-          ["Городов", new Set(leads.map((l) => l.city).filter(Boolean)).size],
+          ["Городов", citiesCount],
         ].map(([label, value]) => (
           <Card key={String(label)}>
             <CardContent className="p-4">
@@ -184,8 +241,8 @@ export default function TelegramPage() {
                       chat.status === "active"
                         ? "rounded-md bg-emerald-500/10 px-2 py-1 text-[10px] text-emerald-600"
                         : chat.status === "error"
-                          ? "rounded-md bg-destructive/10 px-2 py-1 text-[10px] text-destructive"
-                          : "rounded-md bg-muted/10 px-2 py-1 text-[10px] text-muted-foreground"
+                        ? "rounded-md bg-destructive/10 px-2 py-1 text-[10px] text-destructive"
+                        : "rounded-md bg-muted/10 px-2 py-1 text-[10px] text-muted-foreground"
                     }
                   >
                     {chat.status}
@@ -300,15 +357,23 @@ export default function TelegramPage() {
                               contact.kind === "phone"
                                 ? "phone"
                                 : contact.kind === "telegram"
-                                  ? "send"
-                                  : contact.kind === "whatsapp"
-                                    ? "message"
-                                    : "mail"
+                                ? "send"
+                                : contact.kind === "whatsapp"
+                                ? "message"
+                                : "mail"
                             }
                             size={14}
                             className="text-muted-foreground"
                           />
                           <span className="truncate font-mono">{contact.value}</span>
+                          <button
+                            type="button"
+                            onClick={() => copyContact(contact.value)}
+                            className="rounded-md p-1 text-muted-foreground hover:bg-card hover:text-foreground"
+                            aria-label={`Скопировать ${contact.value}`}
+                          >
+                            <Icon name={copied === contact.value ? "check" : "copy"} size={12} />
+                          </button>
                         </div>
                       ))
                     )}

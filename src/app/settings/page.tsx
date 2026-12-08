@@ -24,15 +24,6 @@ function arrayBufferToBase64(buffer: ArrayBuffer) {
 
 const DEFAULT_RADIUS_KM = 5;
 
-type ParserSettings = {
-  paused: boolean;
-  all_categories: boolean;
-  pages: number;
-  queries: string[];
-  run_requested: boolean;
-  updated_at: string | null;
-};
-
 type CrawlRun = {
   id: number;
   status: string;
@@ -42,6 +33,8 @@ type CrawlRun = {
   errors: number;
   started_at: string;
   finished_at: string | null;
+  source: string;
+  source_key: string | null;
 };
 
 export default function SettingsPage() {
@@ -60,10 +53,7 @@ export default function SettingsPage() {
   const [telegramBindCode, setTelegramBindCode] = useState("");
   const [telegramVerified, setTelegramVerified] = useState(false);
   const [telegramWebhook, setTelegramWebhook] = useState<{ url?: string | null; pending?: number; last_error?: string | null } | null>(null);
-  const [parser, setParser] = useState<ParserSettings | null>(null);
-  const [queriesText, setQueriesText] = useState("");
   const [parserRuns, setParserRuns] = useState<CrawlRun[]>([]);
-  const [parserSaving, setParserSaving] = useState(false);
 
   const loadUser = useCallback(async () => {
     if (!user) {
@@ -88,21 +78,11 @@ export default function SettingsPage() {
         setTelegramWebhook(settings.webhook || null);
       }
 
-      const { data: parserData } = await supabase
-        .from("parser_settings")
-        .select("paused, all_categories, pages, queries, run_requested, updated_at")
-        .eq("id", 1)
-        .single();
-      if (parserData) {
-        setParser(parserData as ParserSettings);
-        setQueriesText((parserData.queries || []).join("\n"));
-      }
-
       const { data: runsData } = await supabase
         .from("crawl_runs")
-        .select("id, status, fetched, inserted, duplicates, errors, started_at, finished_at")
+        .select("id, status, fetched, inserted, duplicates, errors, started_at, finished_at, source, source_key")
         .order("started_at", { ascending: false })
-        .limit(5);
+        .limit(10);
       setParserRuns((runsData || []) as CrawlRun[]);
     } catch (e) {
       console.error(e);
@@ -202,7 +182,6 @@ export default function SettingsPage() {
 
   const testTelegram = useCallback(async () => {
     try {
-      // When connected, call without body to use stored config
       const { data, error } = await supabase.functions.invoke("telegram_test", {
         body: telegramConnected ? {} : { bot_token: telegramBotToken, chat_id: telegramChatId },
       });
@@ -228,63 +207,6 @@ export default function SettingsPage() {
       console.error(e);
       addToast("Ошибка отключения", "error");
     }
-  }, [supabase, addToast]);
-
-  const saveParser = useCallback(async () => {
-    if (!parser) return;
-    setParserSaving(true);
-    try {
-      const queries = queriesText
-        .split(/[\n,]+/)
-        .map((q) => q.trim())
-        .filter(Boolean);
-      const { error } = await supabase
-        .from("parser_settings")
-        .update({
-          paused: parser.paused,
-          all_categories: parser.all_categories,
-          pages: parser.pages,
-          queries,
-          updated_at: new Date().toISOString(),
-        })
-        .eq("id", 1);
-      if (error) throw error;
-      setParser({ ...parser, queries });
-      addToast("Настройки парсера сохранены", "success");
-    } catch (e) {
-      addToast(e instanceof Error ? e.message : "Не удалось сохранить настройки", "error");
-    } finally {
-      setParserSaving(false);
-    }
-  }, [parser, queriesText, supabase, addToast]);
-
-  const toggleParserPause = useCallback(async () => {
-    if (!parser) return;
-    const paused = !parser.paused;
-    const { error } = await supabase
-      .from("parser_settings")
-      .update({ paused, updated_at: new Date().toISOString() })
-      .eq("id", 1);
-    if (error) return addToast(error.message, "error");
-    setParser({ ...parser, paused });
-    addToast(paused ? "Парсер на паузе" : "Парсер снова активен", "success");
-  }, [parser, supabase, addToast]);
-
-  const requestParserRun = useCallback(async () => {
-    const { error } = await supabase
-      .from("parser_settings")
-      .update({ run_requested: true, run_requested_at: new Date().toISOString() })
-      .eq("id", 1);
-    if (error) return addToast(error.message, "error");
-    setParser((value) => (value ? { ...value, run_requested: true } : value));
-    addToast("Запуск запрошен: воркер подхватит его при следующем цикле планировщика", "success");
-  }, [supabase, addToast]);
-
-  const resetCursors = useCallback(async () => {
-    if (!window.confirm("Сбросить все курсоры? Следующий запуск заново пройдёт источники.")) return;
-    const { error } = await supabase.rpc("reset_source_cursors");
-    if (error) return addToast(error.message, "error");
-    addToast("Курсоры сброшены, запуск запрошен", "success");
   }, [supabase, addToast]);
 
   const setupWebhook = useCallback(async () => {
@@ -350,7 +272,7 @@ export default function SettingsPage() {
             <div>
               <h2 className="font-medium">Telegram-бот</h2>
               <p className="text-sm text-muted-foreground">
-                Алерты, дайджест и управление парсером из Telegram.
+                Алерты, дайджест и управление источниками из Telegram.
               </p>
             </div>
             <span
@@ -416,7 +338,7 @@ export default function SettingsPage() {
               <div className="rounded-xl border border-border bg-muted/10 p-3 text-xs text-muted-foreground">
                 <p className="font-medium text-foreground">Команды бота</p>
                 <p className="mt-1 font-mono leading-6">
-                  /status · /stats · /top · /digest · /cities · /categories · /pause · /resume
+                  /status · /stats · /top · /digest · /cities · /categories · /chats · /addchat · /pause · /resume
                 </p>
               </div>
             </div>
@@ -424,107 +346,60 @@ export default function SettingsPage() {
         </CardContent>
       </Card>
 
-      {parser && (
-        <Card>
-          <CardContent className="space-y-4 p-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="font-medium">Парсер Lalafo</h2>
-                <p className="text-sm text-muted-foreground">
-                  Управление матрицей запросов, паузой и курсорами источника.
-                </p>
-              </div>
-              <Button
-                variant={parser.paused ? "primary" : "secondary"}
-                size="sm"
-                onClick={toggleParserPause}
-              >
-                <Icon name={parser.paused ? "check" : "x"} size={14} />
-                {parser.paused ? "Продолжить" : "Пауза"}
-              </Button>
-            </div>
-
-            <div className="grid gap-4 md:grid-cols-2">
-              <div>
-                <Label>Страниц на запрос</Label>
-                <select
-                  value={parser.pages}
-                  onChange={(e) => setParser({ ...parser, pages: Number(e.target.value) })}
-                  className="h-10 w-full rounded-xl border border-border bg-card px-3 text-sm"
-                >
-                  {[1, 2, 3, 4, 5].map((n) => (
-                    <option key={n} value={n}>{n}</option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <Label>Все категории</Label>
-                <label className="flex h-10 items-center gap-2 text-sm">
-                  <input
-                    type="checkbox"
-                    checked={parser.all_categories}
-                    onChange={(e) => setParser({ ...parser, all_categories: e.target.checked })}
-                  />
-                  Собирать general feed
-                </label>
-              </div>
-            </div>
-
+      <Card>
+        <CardContent className="space-y-4 p-4">
+          <div className="flex items-center justify-between">
             <div>
-              <Label>Дополнительные запросы</Label>
-              <textarea
-                value={queriesText}
-                onChange={(e) => setQueriesText(e.target.value)}
-                rows={5}
-                placeholder="ищу мастера\nнужен электрик\nтребуется сантехник"
-                className="w-full rounded-xl border border-border bg-card p-3 text-sm"
-              />
-              <p className="mt-1 text-xs text-muted-foreground">
-                По одному запросу в строке. Они добавляются к матрице городов и категорий.
+              <h2 className="font-medium">Источники сбора спроса</h2>
+              <p className="text-sm text-muted-foreground">
+                Управление адаптерами: Telegram Userbot, Kwork, FL.ru, Habr Freelance, Weblancer, Freelancehunt, hh.ru API.
               </p>
             </div>
+            <Link
+              href="/sources"
+              className="inline-flex h-10 items-center gap-2 rounded-xl border border-border bg-card px-3 text-sm font-medium transition-colors hover:bg-muted/50"
+            >
+              <Icon name="database" size={16} />
+              Открыть источники
+            </Link>
+          </div>
+          <div className="rounded-xl border border-border bg-muted/10 p-3 text-xs text-muted-foreground">
+            <p className="font-medium text-foreground">Доступные источники</p>
+            <p className="mt-1 font-mono leading-6">
+              Telegram (userbot) · Kwork · FL.ru · Habr Freelance · Weblancer · Freelancehunt · hh.ru API
+            </p>
+            <p className="mt-2 text-xs text-muted-foreground">
+              Настройте включение/отключение, запрос запусков и просмотр здоровья на странице «Источники».
+            </p>
+          </div>
+        </CardContent>
+      </Card>
 
-            <div className="flex flex-wrap gap-2">
-              <Button onClick={saveParser} disabled={parserSaving}>
-                {parserSaving ? "Сохранение..." : "Сохранить настройки"}
-              </Button>
-              <Button variant="secondary" onClick={requestParserRun}>
-                <Icon name="refresh" size={15} />
-                Запросить запуск
-              </Button>
-              <Button variant="ghost" onClick={resetCursors}>
-                Сбросить курсоры
-              </Button>
-              {parser.run_requested && (
-                <span className="self-center text-xs text-amber-600">Запуск запрошен</span>
-              )}
-            </div>
-
-            <div className="border-t border-border pt-3">
-              <p className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">Последние запуски</p>
-              {parserRuns.length === 0 ? (
-                <p className="text-xs text-muted-foreground">Запусков пока нет.</p>
-              ) : (
-                <div className="space-y-1 text-xs">
-                  {parserRuns.slice(0, 4).map((run) => (
-                    <div key={run.id} className="flex flex-wrap items-center justify-between gap-2">
-                      <span className={run.status === "ok" ? "text-emerald-600" : "text-destructive"}>
-                        {run.status}
-                      </span>
-                      <span className="text-muted-foreground">
-                        найдено {run.fetched} · новых {run.inserted} · дублей {run.duplicates} · ошибок {run.errors}
-                      </span>
-                    </div>
-                  ))}
+      <Card>
+        <CardContent className="space-y-3 p-4">
+          <h2 className="font-medium">История запусков парсеров</h2>
+          {parserRuns.length === 0 ? (
+            <p className="text-xs text-muted-foreground">Запусков пока нет.</p>
+          ) : (
+            <div className="space-y-1 text-xs">
+              {parserRuns.slice(0, 8).map((run) => (
+                <div key={run.id} className="flex flex-wrap items-center justify-between gap-2">
+                  <span className={run.status === "ok" ? "text-emerald-600" : run.status === "running" ? "text-brand" : "text-destructive"}>
+                    {run.status === "running" ? "Выполняется" : run.status === "ok" ? "Успешно" : "Ошибка"}
+                  </span>
+                  <span className="font-medium text-foreground">{run.source_key || run.source}</span>
+                  <span className="text-muted-foreground">
+                    найдено {run.fetched} · новых {run.inserted} · дублей {run.duplicates} · ошибок {run.errors}
+                  </span>
                 </div>
-              )}
-              <p className="mt-2 text-[11px] text-muted-foreground">
-                Локальный планировщик запускается каждые 30 минут; запрос на запуск будет обработан в ближайшем цикле.
-              </p>
+              ))}
             </div>
-          </CardContent>
-        </Card>
-      )}
+          )}
+          <p className="mt-2 text-[11px] text-muted-foreground">
+            Оркестратор запускается каждые 5 минут; классификатор — каждые 15 минут.
+          </p>
+        </CardContent>
+      </Card>
 
       <Card>
         <CardContent className="space-y-3 p-4">

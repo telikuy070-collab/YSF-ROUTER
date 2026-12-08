@@ -1,5 +1,5 @@
 const BASE_PATH = self.location.pathname.replace(/\/sw\.js$/, "");
-const CACHE = "ysf-v9";
+const CACHE = "ysf-v10";
 const PRECACHE = [
   `${BASE_PATH}/`,
   `${BASE_PATH}/manifest.webmanifest`,

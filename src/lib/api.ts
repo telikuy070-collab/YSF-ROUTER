@@ -1,5 +1,5 @@
 import { createClient } from "@/lib/supabase";
-import type { Listing, Deal, Category, Region, Lead, CrawlRun, LabelCandidate, LabelStats } from "@/lib/types";
+import type { Listing, Deal, Category, Region, Lead, CrawlRun, LabelCandidate, LabelStats, DigitalCategory, Source } from "@/lib/types";
 
 type GeoPoint = { type: "Point"; coordinates: [number, number] };
 
@@ -52,14 +52,11 @@ export async function getDemands(params: {
 
   // Handle region filter: match by region_id OR city name for region hierarchy
   if (regionId) {
-    // First get the region to check its type
     const { data: region } = await supabase.from("regions").select("id, name, type").eq("id", regionId).single();
     if (region) {
       if (region.type === "city") {
-        // If it's a city, filter by city name
         query = query.eq("city", region.name);
       } else if (region.type === "region") {
-        // If it's a region, get child cities and filter by region_id OR city in child cities
         const { data: childCities } = await supabase
           .from("regions")
           .select("id, name")
@@ -87,7 +84,6 @@ export async function getDemands(params: {
     query = query.gte("published_at", since);
   }
   if (nearby) {
-    // Use RPC for PostGIS distance query
     const { data, error } = await supabase.rpc("listings_nearby", {
       p_lng: nearby.lng,
       p_lat: nearby.lat,
@@ -98,7 +94,6 @@ export async function getDemands(params: {
     if (error) throw error;
     if (!data || data.length === 0) return [] as Listing[];
 
-    // Enrich with category and region names
     const listingCategoryIds = [...new Set(data.map((l: any) => l.category_id).filter(Boolean) as number[])];
     const listingRegionIds = [...new Set(data.map((l: any) => l.region_id).filter(Boolean) as number[])];
 
@@ -148,17 +143,40 @@ export async function getDemands(params: {
   })) as Listing[];
 }
 
-export async function getLeads(params: { limit?: number; sinceMinutes?: number; source?: string } = {}) {
+export async function getLeads(params: { 
+  limit?: number; 
+  sinceMinutes?: number; 
+  source?: string;
+  excludeSource?: string;
+  digitalCategoryId?: number;
+  country?: string;
+  language?: string;
+  hasBudget?: boolean;
+  isRemote?: boolean;
+  skills?: string[];
+} = {}) {
   const supabase = createClient();
-  const { limit = 200, sinceMinutes, source } = params;
+  const { 
+    limit = 200, 
+    sinceMinutes, 
+    source,
+    excludeSource,
+    digitalCategoryId,
+    country,
+    language,
+    hasBudget,
+    isRemote,
+    skills
+  } = params;
 
   let query = supabase
     .from("leads")
     .select(
-      "id, legacy_listing_id, source, url, raw_text, category_id, city, district, geom, published_at, created_at, intent, score, status, lead_contacts(kind, value, verified)"
+      "id, legacy_listing_id, source, url, raw_text, category_id, digital_category_id, city, district, geom, published_at, created_at, intent, score, status, country, language, currency, budget_min, budget_max, budget_text, is_remote, skills, source_kind, summary, ai_confidence, ai_reason, lead_contacts(kind, value, verified)"
     )
     .eq("intent", "demand")
     .neq("status", "archived")
+    .neq("source", "lalafo")
     .order("score", { ascending: false })
     .order("published_at", { ascending: false, nullsFirst: false })
     .limit(limit);
@@ -166,31 +184,87 @@ export async function getLeads(params: { limit?: number; sinceMinutes?: number; 
   if (sinceMinutes) {
     query = query.gte("published_at", new Date(Date.now() - sinceMinutes * 60000).toISOString());
   }
+  if (source) {
+    query = query.eq("source", source);
+  }
+  if (excludeSource) {
+    query = query.neq("source", excludeSource);
+  }
+  if (digitalCategoryId) {
+    query = query.eq("digital_category_id", digitalCategoryId);
+  }
+  if (country) {
+    query = query.eq("country", country);
+  }
+  if (language) {
+    query = query.eq("language", language);
+  }
+  if (hasBudget) {
+    query = query.not("budget_min", "is", null);
+  }
+  if (isRemote !== undefined) {
+    query = query.eq("is_remote", isRemote);
+  }
+  if (skills && skills.length > 0) {
+    query = query.overlaps("skills", skills);
+  }
 
   const { data, error } = await query;
   if (error) throw error;
 
   const categoryIds = [...new Set((data || []).map((l) => l.category_id).filter(Boolean) as number[])];
-  const categoriesRes = categoryIds.length
-    ? await supabase.from("categories").select("id, name, slug").in("id", categoryIds)
-    : { data: [] as { id: number; name: string; slug: string }[] };
+  const digitalCategoryIds = [...new Set((data || []).map((l) => l.digital_category_id).filter(Boolean) as number[])];
+  
+  const [categoriesRes, digitalCategoriesRes] = await Promise.all([
+    categoryIds.length
+      ? supabase.from("categories").select("id, name, slug").in("id", categoryIds)
+      : { data: [] as { id: number; name: string; slug: string }[] },
+    digitalCategoryIds.length
+      ? supabase.from("digital_categories").select("id, name, slug, path, description, icon").in("id", digitalCategoryIds)
+      : { data: [] as DigitalCategory[] },
+  ]);
+  
   const catMap = new Map((categoriesRes.data || []).map((c) => [c.id, c]));
+  const digitalCatMap = new Map((digitalCategoriesRes.data || []).map((c) => [c.id, c]));
 
   return (data || []).map((lead) => ({
     ...lead,
     geom: parseGeom(lead.geom),
     category: lead.category_id ? catMap.get(lead.category_id) || null : null,
+    digital_category: lead.digital_category_id ? digitalCatMap.get(lead.digital_category_id) || null : null,
     contacts: lead.lead_contacts || [],
   })) as Lead[];
+}
+
+export async function getDigitalCategories() {
+  const supabase = createClient();
+  const { data, error } = await supabase.from("digital_categories").select("id, parent_id, name, slug, path, description, icon, sort_order").order("sort_order").order("name");
+  if (error) throw error;
+  return data as DigitalCategory[];
+}
+
+export async function getSources() {
+  const supabase = createClient();
+  const { data, error } = await supabase.from("sources").select("*").order("key");
+  if (error) throw error;
+  return data as Source[];
+}
+
+export async function updateSource(key: string, updates: Partial<Source>) {
+  const supabase = createClient();
+  const { data, error } = await supabase.from("sources").update({ ...updates, updated_at: new Date().toISOString() }).eq("key", key).select().single();
+  if (error) throw error;
+  return data as Source;
 }
 
 export async function getParserHealth() {
   const supabase = createClient();
   const { data, error } = await supabase
     .from("crawl_runs")
-    .select("id, source, started_at, finished_at, status, fetched, inserted, duplicates, errors, meta")
+    .select("id, source, source_key, started_at, finished_at, status, fetched, inserted, duplicates, errors, meta")
+    .neq("source", "lalafo")
     .order("started_at", { ascending: false })
-    .limit(5);
+    .limit(20);
   if (error) throw error;
   return (data || []) as CrawlRun[];
 }

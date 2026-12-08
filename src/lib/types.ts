@@ -19,6 +19,30 @@ export interface Category {
   path: string;
 }
 
+export interface DigitalCategory {
+  id: number;
+  parent_id: number | null;
+  name: string;
+  slug: string;
+  path: string;
+  description: string | null;
+  icon: string | null;
+  sort_order: number;
+}
+
+export interface Source {
+  key: string;
+  name: string;
+  kind: "telegram" | "web" | "api";
+  enabled: boolean;
+  status: "active" | "paused" | "error" | "disabled";
+  last_run_at: string | null;
+  last_error: string | null;
+  config: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface Contact {
   id: number;
   listing_id: string;
@@ -68,6 +92,8 @@ export interface Lead {
   raw_text: string;
   category_id: number | null;
   category: Category | null;
+  digital_category_id: number | null;
+  digital_category: DigitalCategory | null;
   city: string | null;
   district: string | null;
   geom: { type: "Point"; coordinates: [number, number] } | null;
@@ -77,6 +103,19 @@ export interface Lead {
   score: number;
   status: "new" | "needs_review" | "qualified" | "archived";
   contacts: LeadContact[];
+  // Digital demand fields
+  country: string | null;
+  language: string | null;
+  currency: string | null;
+  budget_min: number | null;
+  budget_max: number | null;
+  budget_text: string | null;
+  is_remote: boolean;
+  skills: string[] | null;
+  source_kind: string | null;
+  summary: string | null;
+  ai_confidence: number | null;
+  ai_reason: string | null;
 }
 
 export interface LabelCandidate {
@@ -102,6 +141,7 @@ export interface LabelStats {
 export interface CrawlRun {
   id: number;
   source: string;
+  source_key: string | null;
   started_at: string;
   finished_at: string | null;
   status: "running" | "ok" | "error";

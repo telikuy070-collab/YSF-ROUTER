@@ -4,12 +4,6 @@ import { getSupabaseClient } from "../_shared/supabase.ts";
 const MAX_CONCURRENT = 3;
 const BATCH_SIZE = 20;
 
-// Allowlist: source -> function name
-const WORKER_MAP: Record<string, string> = {
-  lalafo: "fetch_lalafo",
-  olx: "fetch_olx",
-};
-
 Deno.serve(async (req) => {
   return withCors(req, async () => {
     const supabase = getSupabaseClient();
@@ -18,62 +12,49 @@ Deno.serve(async (req) => {
       return error("Unauthorized", 401);
     }
 
-    // 1. Refill token buckets for all sources
+    // 1. Refill token buckets for all enabled sources
     await refillTokenBuckets(supabase);
 
-    // 2. Atomically claim pending tasks using FOR UPDATE SKIP LOCKED
-    const { data: tasks, error: fetchErr } = await supabase.rpc("claim_fetch_tasks", {
-      p_batch_size: BATCH_SIZE,
-      p_max_concurrent: MAX_CONCURRENT,
-    });
+    // 2. Get enabled sources that need running
+    const { data: sources, error: sourcesErr } = await supabase
+      .from("sources")
+      .select("key, name, kind, config, token_bucket, last_call")
+      .eq("enabled", true)
+      .in("status", ["active", "paused"]);
 
-    if (fetchErr) return error(fetchErr.message, 500);
-    if (!tasks || tasks.length === 0) return json({ processed: 0 });
+    if (sourcesErr) return error(sourcesErr.message, 500);
+    if (!sources || sources.length === 0) return json({ processed: 0, reason: "no_enabled_sources" });
 
-    let processed = 0;
-    for (const task of tasks) {
+    let totalProcessed = 0;
+
+    for (const source of sources) {
+      if (source.kind === "telegram" || source.config?.local === true) continue;
       // Check rate limit
-      const { data: state } = await supabase
-        .from("source_state")
-        .select("token_bucket, last_call")
-        .eq("source", task.source)
-        .single();
-
-      if (state && state.token_bucket < 1) continue;
+      const state = await getSourceState(supabase, source.key);
+      if (state && (state.token_bucket ?? 0) < 1) continue;
 
       // Acquire token
-      await supabase
-        .from("source_state")
-        .upsert({
-          source: task.source,
-          token_bucket: (state?.token_bucket ?? 1) - 1,
-          last_call: new Date().toISOString(),
-        });
+      await updateSourceState(supabase, source.key, {
+        token_bucket: (state?.token_bucket ?? 1) - 1,
+        last_call: new Date().toISOString(),
+      });
 
-      // Dispatch to worker
+      // Dispatch to source-specific worker
       try {
-        await dispatchWorker(supabase, task);
-        // Mark done via RPC to avoid race conditions
-        await supabase.rpc("complete_fetch_task", { p_task_id: task.id });
-        processed++;
+        await dispatchWorker(supabase, source);
+        totalProcessed++;
       } catch (e) {
-        // Backoff based on attempts
-        const nextRun = new Date(Date.now() + Math.pow(2, task.attempts + 1) * 60000);
-        await supabase.rpc("fail_fetch_task", {
-          p_task_id: task.id,
-          p_next_run: nextRun.toISOString(),
-          p_error: e.message,
-        });
-        await logError(supabase, task.source, task.url, e.message);
+        await logError(supabase, source.key, e.message);
+        await updateSource(supabase, source.key, { status: "error", last_error: e.message });
       }
     }
 
-    return json({ processed });
+    return json({ processed: totalProcessed });
   });
 });
 
 async function refillTokenBuckets(supabase: ReturnType<typeof getSupabaseClient>) {
-  const { data } = await supabase.from("source_state").select("*");
+  const { data } = await supabase.from("sources").select("key, token_bucket, last_call");
   if (!data) return;
   const now = Date.now();
   for (const s of data) {
@@ -81,33 +62,61 @@ async function refillTokenBuckets(supabase: ReturnType<typeof getSupabaseClient>
     const refill = elapsed / 60000; // 1 token per minute
     const newBucket = Math.min(10, (s.token_bucket ?? 0) + refill);
     await supabase
-      .from("source_state")
+      .from("sources")
       .update({ token_bucket: newBucket })
-      .eq("source", s.source);
+      .eq("key", s.key);
   }
+}
+
+async function getSourceState(supabase: ReturnType<typeof getSupabaseClient>, source: string) {
+  const { data } = await supabase
+    .from("sources")
+    .select("token_bucket, last_call")
+    .eq("key", source)
+    .maybeSingle();
+  return data;
+}
+
+async function updateSourceState(
+  supabase: ReturnType<typeof getSupabaseClient>,
+  source: string,
+  updates: Record<string, unknown>
+) {
+  await supabase
+    .from("sources")
+    .update({ ...updates, updated_at: new Date().toISOString() })
+    .eq("key", source);
+}
+
+async function updateSource(supabase: ReturnType<typeof getSupabaseClient>, key: string, updates: Record<string, unknown>) {
+  await supabase
+    .from("sources")
+    .update({ ...updates, updated_at: new Date().toISOString() })
+    .eq("key", key);
 }
 
 async function dispatchWorker(
   supabase: ReturnType<typeof getSupabaseClient>,
-  task: { id: string; source: string; url: string; attempts: number }
+  source: { key: string; kind: string; config: Record<string, unknown> }
 ) {
-  const fnName = WORKER_MAP[task.source];
-  if (!fnName) {
-    throw new Error(`No worker for source: ${task.source}`);
-  }
-
+  const fnName = `fetch_${source.key}`;
   const { error } = await supabase.functions.invoke(fnName, {
-    body: { url: task.url },
+    body: { source_key: source.key, config: source.config },
     headers: { Authorization: `Bearer ${Deno.env.get("CRON_SECRET")}` },
   });
   if (error) throw new Error(error.message);
+
+  await updateSource(supabase, source.key, {
+    status: "active",
+    last_run_at: new Date().toISOString(),
+    last_error: null,
+  });
 }
 
 async function logError(
   supabase: ReturnType<typeof getSupabaseClient>,
   source: string,
-  url: string | undefined,
   message: string
 ) {
-  await supabase.from("fetch_log").insert({ source, url, level: "error", message });
+  await supabase.from("fetch_log").insert({ source, level: "error", message });
 }

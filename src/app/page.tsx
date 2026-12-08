@@ -5,13 +5,14 @@ import Link from "next/link";
 import { formatDistanceToNow } from "date-fns";
 import { ru } from "date-fns/locale";
 import { useAuth } from "@/components/AuthProvider";
-import { getLeads, getParserHealth } from "@/lib/api";
+import { getLeads, getParserHealth, getDigitalCategories } from "@/lib/api";
 import { Button } from "@/components/ui/Button";
 import { Card, CardContent } from "@/components/ui/Card";
 import { Input } from "@/components/ui/Input";
 import { Label } from "@/components/ui/Label";
 import { Icon } from "@/components/ui/Icon";
-import type { CrawlRun, Lead, LeadContact } from "@/lib/types";
+import { Badge } from "@/components/ui/Badge";
+import type { CrawlRun, Lead, LeadContact, DigitalCategory } from "@/lib/types";
 
 const TIME_FILTERS = [
   { label: "Все", value: undefined },
@@ -24,6 +25,19 @@ const TIME_FILTERS = [
 function sourceLabel(source: string) {
   if (!source) return "Источник";
   return source.charAt(0).toUpperCase() + source.slice(1);
+}
+
+function sourceColor(source: string) {
+  const colors: Record<string, string> = {
+    telegram: "bg-sky-500/10 text-sky-600",
+    kwork: "bg-amber-500/10 text-amber-600",
+    flru: "bg-orange-500/10 text-orange-600",
+    habr_freelance: "bg-violet-500/10 text-violet-600",
+    weblancer: "bg-emerald-500/10 text-emerald-600",
+    freelancehunt: "bg-blue-500/10 text-blue-600",
+    hhru: "bg-indigo-500/10 text-indigo-600",
+  };
+  return colors[source] || "bg-brand/10 text-brand";
 }
 
 function contactHref(contact: LeadContact) {
@@ -61,11 +75,16 @@ export default function LeadsPage() {
   const { user, signOut } = useAuth();
   const [leads, setLeads] = useState<Lead[]>([]);
   const [health, setHealth] = useState<CrawlRun[]>([]);
+  const [digitalCategories, setDigitalCategories] = useState<DigitalCategory[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
-  const [city, setCity] = useState("");
-  const [categoryId, setCategoryId] = useState("");
+  const [source, setSource] = useState("");
+  const [digitalCategoryId, setDigitalCategoryId] = useState("");
+  const [country, setCountry] = useState("");
+  const [language, setLanguage] = useState("");
+  const [hasBudget, setHasBudget] = useState(false);
+  const [isRemote, setIsRemote] = useState(true);
   const [sinceMinutes, setSinceMinutes] = useState<number | undefined>();
   const [copied, setCopied] = useState<string | null>(null);
   const [now, setNow] = useState(0);
@@ -75,15 +94,20 @@ export default function LeadsPage() {
     setLoading(true);
     setError(null);
     try {
-      const [data, healthData] = await Promise.all([getLeads({ limit: 200, source: "lalafo" }), getParserHealth()]);
+      const [data, healthData, catsData] = await Promise.all([
+        getLeads({ limit: 200, source: source || undefined, excludeSource: "telegram", digitalCategoryId: digitalCategoryId ? Number(digitalCategoryId) : undefined, country: country || undefined, language: language || undefined, hasBudget, isRemote }),
+        getParserHealth(),
+        getDigitalCategories(),
+      ]);
       setLeads(data);
       setHealth(healthData);
+      setDigitalCategories(catsData);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Не удалось загрузить лиды");
     } finally {
       setLoading(false);
     }
-  }, [user]);
+  }, [user, source, digitalCategoryId, country, language, hasBudget, isRemote]);
 
   useEffect(() => {
     setNow(Date.now());
@@ -98,24 +122,24 @@ export default function LeadsPage() {
   }, [user, loadLeads]);
 
   const cities = useMemo(
-    () => [...new Set(leads.map((l) => l.city).filter((v): v is string => Boolean(v)))].sort(),
+    () => [...new Set(leads.map((l) => l.country || l.city).filter((v): v is string => Boolean(v)))].sort(),
     [leads]
   );
 
-  const categoriesInUse = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const lead of leads) {
-      if (lead.category) map.set(String(lead.category.id), lead.category.name);
-    }
-    return [...map.entries()].sort((a, b) => a[1].localeCompare(b[1]));
-  }, [leads]);
+  const languagesInUse = useMemo(
+    () => [...new Set(leads.map((l) => l.language).filter((v): v is string => Boolean(v)))].sort(),
+    [leads]
+  );
 
   const filtered = useMemo(() => {
     const needle = search.trim().toLowerCase();
     const since = sinceMinutes && now ? now - sinceMinutes * 60000 : null;
     return leads.filter((lead) => {
-      if (city && lead.city !== city) return false;
-      if (categoryId && String(lead.category_id) !== categoryId) return false;
+      if (source && lead.source !== source) return false;
+      if (digitalCategoryId && String(lead.digital_category_id) !== digitalCategoryId) return false;
+      if (country && (lead.country || lead.city) !== country) return false;
+      if (language && lead.language !== language) return false;
+      if (hasBudget && !lead.budget_min && !lead.budget_max) return false;
       if (since) {
         const at = lead.published_at ? new Date(lead.published_at).getTime() : 0;
         if (at < since) return false;
@@ -124,11 +148,12 @@ export default function LeadsPage() {
       const contacts = (lead.contacts || []).map((c) => c.value).join(" ");
       return `${lead.raw_text} ${lead.city || ""} ${lead.district || ""} ${contacts}`.toLowerCase().includes(needle);
     });
-  }, [leads, search, city, categoryId, sinceMinutes, now]);
+  }, [leads, search, source, digitalCategoryId, country, language, hasBudget, sinceMinutes, now]);
 
   const stats = useMemo(() => {
     const withContacts = leads.filter((l) => (l.contacts || []).length > 0).length;
     const withPhone = leads.filter((l) => (l.contacts || []).some((c) => c.kind === "phone")).length;
+    const withBudget = leads.filter((l) => l.budget_min || l.budget_max).length;
     const today = new Date();
     today.setHours(0, 0, 0, 0);
     const fresh = leads.filter((l) => l.published_at && new Date(l.published_at) >= today).length;
@@ -136,6 +161,7 @@ export default function LeadsPage() {
       { label: "Всего лидов", value: leads.length, icon: "inbox" as const },
       { label: "С телефоном", value: withPhone, icon: "phone" as const },
       { label: "С контактами", value: withContacts, icon: "user" as const },
+      { label: "С бюджетом", value: withBudget, icon: "briefcase" as const },
       { label: "За сегодня", value: fresh, icon: "clock" as const },
     ];
   }, [leads]);
@@ -152,7 +178,7 @@ export default function LeadsPage() {
 
   function exportCsv() {
     const escape = (value: unknown) => `"${String(value ?? "").replace(/"/g, '""')}"`;
-    const header = ["id", "source", "url", "intent", "score", "status", "city", "district", "phone", "telegram", "whatsapp", "email", "text"];
+    const header = ["id", "source", "url", "intent", "score", "status", "country", "city", "digital_category", "budget_min", "budget_max", "currency", "is_remote", "skills", "phone", "telegram", "whatsapp", "email", "text"];
     const lines = [header.join(",")];
     for (const lead of filtered) {
       const contacts = lead.contacts || [];
@@ -165,8 +191,14 @@ export default function LeadsPage() {
           lead.intent,
           lead.score,
           lead.status,
-          lead.city,
-          lead.district,
+          lead.country || lead.city || "",
+          lead.city || "",
+          lead.digital_category?.name || "",
+          lead.budget_min ?? "",
+          lead.budget_max ?? "",
+          lead.currency || "",
+          lead.is_remote ? "true" : "false",
+          lead.skills?.join("; ") || "",
           byKind("phone"),
           byKind("telegram"),
           byKind("whatsapp"),
@@ -194,7 +226,7 @@ export default function LeadsPage() {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">Лиды</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Свежий спрос с контактами и геолокацией.
+            Свежий цифровой спрос: сайты, боты, ИИ, CRM, дизайн, маркетинг, SEO, контент, аналитика, no-code, DevOps, поддержка.
           </p>
         </div>
 
@@ -225,7 +257,7 @@ export default function LeadsPage() {
         </div>
       </div>
 
-      <div className="mb-5 grid grid-cols-2 gap-3 md:grid-cols-4">
+      <div className="mb-5 grid grid-cols-2 gap-3 md:grid-cols-5">
         {stats.map((item) => (
           <Card key={item.label}>
             <CardContent className="flex min-w-0 items-center gap-2.5 p-3 sm:gap-3 sm:p-4">
@@ -241,7 +273,7 @@ export default function LeadsPage() {
         ))}
       </div>
 
-      {health[0] && (
+      {health.length > 0 && (
         <Card className="mb-5">
           <CardContent className="flex flex-wrap items-center gap-x-5 gap-y-2 p-3 md:p-4">
             <div className="flex items-center gap-2.5">
@@ -249,35 +281,29 @@ export default function LeadsPage() {
                 <Icon name="database" size={17} />
               </span>
               <div>
-                <p className="text-sm font-medium">Парсер Lalafo</p>
+                <p className="text-sm font-medium">Здоровье источников</p>
                 <p className="flex items-center gap-1 text-[11px] text-muted-foreground">
                   <Icon name="clock" size={11} />
                   {health[0].finished_at
                     ? formatDistanceToNow(new Date(health[0].finished_at), { addSuffix: true, locale: ru })
-                    : "запускается"}
+                    : "проверка..."}
                 </p>
               </div>
             </div>
-            <span
-              className={
-                health[0].status === "ok"
-                  ? "inline-flex items-center gap-1 rounded-md bg-emerald-500/10 px-2 py-1 text-[11px] font-medium text-emerald-600 dark:text-emerald-400"
-                  : "inline-flex items-center gap-1 rounded-md bg-destructive/10 px-2 py-1 text-[11px] font-medium text-destructive"
-              }
-            >
-              <Icon name={health[0].status === "ok" ? "check" : "x"} size={12} />
-              {health[0].status === "ok" ? "Успешно" : health[0].status === "running" ? "Работает" : "Ошибка"}
-            </span>
-            {[
-              ["Найдено", health[0].fetched],
-              ["Новых", health[0].inserted],
-              ["Дублей", health[0].duplicates],
-              ["Ошибок", health[0].errors],
-            ].map(([label, value]) => (
-              <span key={String(label)} className="text-[11px] text-muted-foreground">
-                {label}: <span className="font-medium text-foreground">{value}</span>
-              </span>
-            ))}
+            <div className="flex flex-wrap gap-2">
+              {health.slice(0, 5).map((h) => (
+                <span key={h.source_key || h.source} className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium ${
+                  h.status === "ok"
+                    ? "bg-emerald-500/10 text-emerald-600"
+                    : h.status === "running"
+                    ? "bg-brand/10 text-brand"
+                    : "bg-destructive/10 text-destructive"
+                }`}>
+                  <Icon name={h.status === "ok" ? "check" : h.status === "running" ? "refresh" : "x"} size={12} />
+                  {sourceLabel(h.source_key || h.source)}: {h.status === "ok" ? "ОК" : h.status === "running" ? "..." : "Ошибка"}
+                </span>
+              ))}
+            </div>
           </CardContent>
         </Card>
       )}
@@ -294,16 +320,51 @@ export default function LeadsPage() {
               <Input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Поиск по тексту, телефону, району..."
+                placeholder="Поиск по тексту, телефону, навыкам..."
                 className="pl-9"
               />
             </div>
             <select
-              value={city}
-              onChange={(e) => setCity(e.target.value)}
-              className="h-10 min-w-[170px] rounded-xl border border-border bg-card px-3 text-sm"
+              value={source}
+              onChange={(e) => setSource(e.target.value)}
+              className="h-10 min-w-[150px] rounded-xl border border-border bg-card px-3 text-sm"
             >
-              <option value="">Все города</option>
+              <option value="">Все источники</option>
+              <option value="telegram">Telegram</option>
+              <option value="kwork">Kwork</option>
+              <option value="flru">FL.ru</option>
+              <option value="habr_freelance">Habr Freelance</option>
+              <option value="weblancer">Weblancer</option>
+              <option value="freelancehunt">Freelancehunt</option>
+              <option value="hhru">hh.ru</option>
+            </select>
+            <select
+              value={digitalCategoryId}
+              onChange={(e) => setDigitalCategoryId(e.target.value)}
+              className="h-10 min-w-[200px] rounded-xl border border-border bg-card px-3 text-sm"
+            >
+              <option value="">Все цифровые категории</option>
+              {digitalCategories
+                .filter((c) => !c.parent_id)
+                .map((cat) => (
+                  <optgroup key={cat.id} label={cat.name}>
+                    {digitalCategories.filter((c) => c.parent_id === cat.id).map((sub) => (
+                      <option key={sub.id} value={sub.id}>
+                        — {sub.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+            </select>
+          </div>
+
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <select
+              value={country}
+              onChange={(e) => setCountry(e.target.value)}
+              className="h-10 min-w-[150px] rounded-xl border border-border bg-card px-3 text-sm"
+            >
+              <option value="">Все страны</option>
               {cities.map((name) => (
                 <option key={name} value={name}>
                   {name}
@@ -311,17 +372,35 @@ export default function LeadsPage() {
               ))}
             </select>
             <select
-              value={categoryId}
-              onChange={(e) => setCategoryId(e.target.value)}
-              className="h-10 min-w-[170px] rounded-xl border border-border bg-card px-3 text-sm"
+              value={language}
+              onChange={(e) => setLanguage(e.target.value)}
+              className="h-10 min-w-[150px] rounded-xl border border-border bg-card px-3 text-sm"
             >
-              <option value="">Все категории</option>
-              {categoriesInUse.map(([id, name]) => (
-                <option key={id} value={id}>
-                  {name}
+              <option value="">Все языки</option>
+              {languagesInUse.map((lang) => (
+                <option key={lang} value={lang}>
+                  {lang}
                 </option>
               ))}
             </select>
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={hasBudget}
+                onChange={(e) => setHasBudget(e.target.checked)}
+                className="rounded border-border"
+              />
+              Есть бюджет
+            </label>
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={isRemote}
+                onChange={(e) => setIsRemote(e.target.checked)}
+                className="rounded border-border"
+              />
+              Удаленная
+            </label>
           </div>
 
           <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -373,7 +452,7 @@ export default function LeadsPage() {
             </div>
             <p className="font-medium">Лидов не найдено</p>
             <p className="mt-1 max-w-sm text-sm text-muted-foreground">
-              Измените фильтры или запустите парсер, чтобы добавить новые заявки.
+              Измените фильтры или запустите парсеры на странице «Источники», чтобы добавить новые заявки.
             </p>
           </CardContent>
         </Card>
@@ -386,12 +465,17 @@ export default function LeadsPage() {
               <Card key={lead.id} className="flex flex-col">
                 <CardContent className="flex flex-1 flex-col p-5">
                   <div className="mb-3 flex flex-wrap items-center gap-2">
-                    <span className="inline-flex items-center gap-1.5 rounded-md bg-brand/10 px-2 py-1 text-[11px] font-semibold text-brand">
-                      <Icon name="globe" size={12} />
+                    <span className={`inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-semibold ${sourceColor(lead.source)}`}>
+                      <Icon name={lead.source === "telegram" ? "send" : "globe"} size={12} />
                       {sourceLabel(lead.source)}
                     </span>
-                    {lead.category?.name && (
+                    {lead.digital_category?.name && (
                       <span className="rounded-md bg-muted/10 px-2 py-1 text-[11px] font-medium text-muted-foreground">
+                        {lead.digital_category.name}
+                      </span>
+                    )}
+                    {lead.category?.name && (
+                      <span className="rounded-md bg-muted/10 px-2 py-1 text-[11px] text-muted-foreground">
                         {lead.category.name}
                       </span>
                     )}
@@ -417,12 +501,24 @@ export default function LeadsPage() {
                   <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
                     <span className="inline-flex items-center gap-1.5">
                       <Icon name="pin" size={13} />
-                      {[lead.city, lead.district].filter(Boolean).join(", ") || "Место не указано"}
+                      {lead.country ? `${lead.country}` : ""}{lead.country && lead.city ? ", " : ""}{lead.city || "Страна/город не указаны"}
                     </span>
-                    {lead.geom && (
+                    {lead.is_remote && (
                       <span className="inline-flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">
                         <Icon name="check" size={13} />
-                        Координаты
+                        Удаленная
+                      </span>
+                    )}
+                    {(lead.budget_min || lead.budget_max) && (
+                      <span className="inline-flex items-center gap-1.5 text-amber-600 dark:text-amber-400">
+                        <Icon name="briefcase" size={13} />
+                        {lead.budget_min ? `${lead.budget_min}` : ""}{lead.budget_min && lead.budget_max ? "–" : ""}{lead.budget_max ? `${lead.budget_max}` : ""} {lead.currency || ""}
+                      </span>
+                    )}
+                    {lead.skills && lead.skills.length > 0 && (
+                      <span className="inline-flex items-center gap-1.5">
+                        <Icon name="tags" size={13} />
+                        {lead.skills.slice(0, 3).join(", ")}{lead.skills.length > 3 ? ` +${lead.skills.length - 3}` : ""}
                       </span>
                     )}
                   </div>

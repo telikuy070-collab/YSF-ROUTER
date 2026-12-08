@@ -74,8 +74,7 @@ function messageUrl(chat, message) {
   return `https://t.me/c/${raw}/${message.id}`;
 }
 
-async function storeMessage(event, chatInfo) {
-  const message = event.message;
+async function storeMessage(message, chatInfo) {
   if (!message || message.out) return;
   const rawOriginal = String(message.message || "").trim();
   if (!rawOriginal || rawOriginal.startsWith("/")) return;
@@ -107,8 +106,8 @@ async function storeMessage(event, chatInfo) {
     classified.intent === "demand" && classified.confidence >= 0.8
       ? "qualified"
       : classified.intent === "ambiguous"
-        ? "needs_review"
-        : "new";
+      ? "needs_review"
+      : "new";
 
   const { data: raw, error: rawError } = await supabase
     .from("raw_items")
@@ -229,6 +228,7 @@ await client.connect();
 let chatMap = new Map();
 let syncing = false;
 let seeded = false;
+let knownChatIds = new Set();
 
 function normalizeRef(value) {
   const cleaned = String(value || "")
@@ -272,6 +272,7 @@ async function syncChats() {
         .eq("enabled", true));
     }
 
+    const currentChatIds = new Set();
     const next = new Map();
     for (const row of rows || []) {
       const info = {
@@ -285,6 +286,7 @@ async function syncChats() {
         info.id = entity.id;
         info.title = entity.title || entity.username || String(entity.id);
         info.username = entity.username || null;
+        currentChatIds.add(String(entity.id));
         next.set(String(entity.id), info);
         await supabase
           .from("telegram_chats")
@@ -310,13 +312,20 @@ async function syncChats() {
         try {
           const history = await client.getMessages(info.id, { limit: HISTORY_LIMIT });
           for (const message of [...history].reverse()) {
-            await storeMessage({ message }, info);
+            await storeMessage(message, info);
           }
         } catch (e) {
           console.warn(`history ${info.title}: ${e.message}`);
         }
       }
     }
+
+    for (const chatId of knownChatIds) {
+      if (!currentChatIds.has(chatId)) {
+        console.log(`Chat ${chatId} removed from monitoring`);
+      }
+    }
+    knownChatIds = currentChatIds;
     chatMap = next;
     console.log(`Monitoring ${chatMap.size} Telegram chats (DB sync)`);
   } catch (e) {
@@ -330,10 +339,12 @@ await syncChats();
 setInterval(syncChats, 30000);
 
 client.addEventHandler(async (event) => {
+  const message = event.message;
+  if (!message) return;
   const info = chatMap.get(String(event.chatId));
   if (!info) return;
   try {
-    await storeMessage(event, info);
+    await storeMessage(message, info);
   } catch (e) {
     console.error(`store ${info.title}: ${e.message}`);
   }

@@ -12,6 +12,8 @@ import {
 import {
   contactsText,
   digestText,
+  getCountries,
+  getCategories,
   getLeadById,
   getLeadStats,
   getTopLeads,
@@ -29,22 +31,22 @@ function helpText(): string {
   return [
     "<b>YSF Router</b>",
     "Команды:",
-    "/status — состояние парсера",
-    "/stats — статистика лидов",
-    "/top — топ спроса",
-    "/digest — дайджест",
-    "/cities — города",
-    "/categories — категории",
-    "/pause — пауза парсера",
-    "/resume — продолжить",
+    "/status — состояние источников",
+    "/stats [all|web|telegram] — статистика лидов",
+    "/top [all|web|telegram] — топ спроса",
+    "/digest [all|web|telegram] — дайджест",
+    "/countries [all|web|telegram] — страны",
+    "/categories [all|web|telegram] — цифровые категории",
+    "/pause — пауза парсеров",
+    "/resume — продолжить парсеры",
     "/chats — чаты userbot",
-    "/addchat @username — добавить чат",
+    "/addchat @username|url|id — добавить чат",
     "/id — chat id",
   ].join("\n");
 }
 
-async function sendTop(supabase: ReturnType<typeof getSupabaseClient>, token: string, chatId: string) {
-  const leads = await getTopLeads(supabase, 5);
+async function sendTop(supabase: ReturnType<typeof getSupabaseClient>, token: string, chatId: string, source: "all" | "web" | "telegram" = "all") {
+  const leads = await getTopLeads(supabase, 5, source);
   if (!leads.length) {
     await sendMessage(token, chatId, "Спрос пока не найден.");
     return;
@@ -54,10 +56,12 @@ async function sendTop(supabase: ReturnType<typeof getSupabaseClient>, token: st
       .filter((c: any) => c.kind === "phone")
       .map((c: any) => c.value);
     const location = [lead.city, lead.district].filter(Boolean).join(", ");
+    const sourceLabel = lead.source === "telegram" ? "Telegram" : String(lead.source || "web").toUpperCase();
     const text = [
       `<b>${escapeHtml(String(lead.raw_text).slice(0, 220))}</b>`,
       location ? `Место: ${escapeHtml(location)}` : null,
       `Score: ${lead.score ?? 0}`,
+      `Источник: ${escapeHtml(sourceLabel)}`,
       contacts.length ? `Телефон: <code>${escapeHtml(contacts[0])}</code>` : "Телефон не найден",
     ]
       .filter(Boolean)
@@ -90,8 +94,7 @@ async function sendChats(
   const { data } = await supabase
     .from("telegram_chats")
     .select("id, chat_ref, title, enabled, status, last_error")
-    .order("created_at", { ascending: false })
-    .limit(12);
+    .order("created_at", { ascending: false });
   if (!data?.length) {
     await sendMessage(
       token,
@@ -101,14 +104,19 @@ async function sendChats(
     );
     return;
   }
-  const lines = data.map((row) => {
+  const total = data.length;
+  const display = data.slice(0, 10);
+  const lines = display.map((row) => {
     const state = row.status === "active" ? "активен" : row.status === "error" ? "ошибка" : row.status;
     return `${row.enabled ? "Активен" : "Пауза"} · <b>${escapeHtml(row.title || row.chat_ref)}</b> — ${escapeHtml(row.chat_ref)} · ${escapeHtml(state)}`;
   });
+  if (total > 10) {
+    lines.push(`\nИ ещё ${total - 10} чат(ов)...`);
+  }
   const keyboard = inlineKeyboard([
-    ...data.map((row) => [
-      { text: `${row.enabled ? "Пауза" : "Включить"}: ${row.chat_ref}`.slice(0, 60), callback_data: `chat_toggle:${row.id}` },
-      { text: "Удалить", callback_data: `chat_remove:${row.id}` },
+    ...display.map((row) => [
+      { text: `${row.enabled ? "Пауза" : "Включить"}: ${row.chat_ref}`.slice(0, 60), callback_data: `tog:${row.id}` },
+      { text: "Удалить", callback_data: `rm:${row.id}` },
     ]),
     [{ text: "Добавить чат", callback_data: "addchat_help" }],
   ]);
@@ -119,43 +127,53 @@ async function handleCommand(
   supabase: ReturnType<typeof getSupabaseClient>,
   token: string,
   chatId: string,
-  command: string
+  fullText: string
 ) {
-  if (command === "/start" || command === "/help") {
+  const parts = fullText.trim().split(/\s+/);
+  const baseCommand = parts[0].replace(/@\w+$/, "").toLowerCase();
+  const arg = parts[1]?.toLowerCase() || "all";
+  const source: "all" | "web" | "telegram" = ["all", "web", "telegram"].includes(arg) ? arg : "all";
+
+  if (baseCommand === "/start" || baseCommand === "/help") {
     await sendMessage(token, chatId, helpText(), mainKeyboard());
     return;
   }
-  if (command === "/status" || command === "/stats") {
-    await sendMessage(token, chatId, statsText(await getLeadStats(supabase)), mainKeyboard());
+  if (baseCommand === "/status") {
+    const stats = await getLeadStats(supabase, "web");
+    await sendMessage(token, chatId, statsText(stats, "web"), mainKeyboard());
     return;
   }
-  if (command === "/top" || command === "/leads") {
-    await sendTop(supabase, token, chatId);
+  if (baseCommand === "/stats") {
+    await sendMessage(token, chatId, statsText(await getLeadStats(supabase, source), source), mainKeyboard());
     return;
   }
-  if (command === "/digest") {
-    const [stats, leads] = await Promise.all([getLeadStats(supabase), getTopLeads(supabase, 5)]);
-    await sendMessage(token, chatId, digestText(stats, leads), mainKeyboard());
+  if (baseCommand === "/top" || baseCommand === "/leads") {
+    await sendTop(supabase, token, chatId, source);
     return;
   }
-  if (command === "/pause") {
+  if (baseCommand === "/digest") {
+    const [stats, leads] = await Promise.all([getLeadStats(supabase, source), getTopLeads(supabase, 5, source)]);
+    await sendMessage(token, chatId, digestText(stats, leads, source), mainKeyboard());
+    return;
+  }
+  if (baseCommand === "/pause") {
     await setPaused(supabase, true);
-    await sendMessage(token, chatId, "Парсер поставлен на паузу.", mainKeyboard());
+    await sendMessage(token, chatId, "Парсеры поставлены на паузу.", mainKeyboard());
     return;
   }
-  if (command === "/resume") {
+  if (baseCommand === "/resume") {
     await setPaused(supabase, false);
-    await sendMessage(token, chatId, "Парсер снова активен.", mainKeyboard());
+    await sendMessage(token, chatId, "Парсеры снова активны.", mainKeyboard());
     return;
   }
-  if (command === "/chats") {
+  if (baseCommand === "/chats") {
     await sendChats(supabase, token, chatId);
     return;
   }
-  if (command === "/addchat") {
-    const ref = fullText.split(/\s+/).slice(1).join(" ");
+  if (baseCommand === "/addchat") {
+    const ref = parts.slice(1).join(" ");
     if (!ref) {
-      await sendMessage(token, chatId, "Отправьте: <code>/addchat @username</code> или ссылку t.me.");
+      await sendMessage(token, chatId, "Отправьте: <code>/addchat @username</code> или ссылку t.me или числовой id.");
       return;
     }
     const chatRef = normalizeChatRef(ref);
@@ -171,38 +189,23 @@ async function handleCommand(
     );
     return;
   }
-  if (command === "/id") {
+  if (baseCommand === "/id") {
     await sendMessage(token, chatId, `Chat ID: <code>${escapeHtml(chatId)}</code>`);
     return;
   }
-  if (command === "/cities") {
-    const { data } = await supabase.from("leads").select("city").eq("intent", "demand").limit(5000);
-    const counts = new Map<string, number>();
-    for (const row of data || []) {
-      const city = row.city || "Без города";
-      counts.set(city, (counts.get(city) || 0) + 1);
-    }
-    const lines = [...counts.entries()]
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 15)
-      .map(([city, count]) => `${escapeHtml(city)}: <b>${count}</b>`);
+  if (baseCommand === "/cities") {
+    const lines = await getCountries(supabase, source);
     await sendMessage(token, chatId, lines.length ? lines.join("\n") : "Нет данных.", mainKeyboard());
     return;
   }
-  if (command === "/categories") {
-    const [{ data: leads }, { data: categories }] = await Promise.all([
-      supabase.from("leads").select("category_id").eq("intent", "demand").limit(5000),
-      supabase.from("categories").select("id, name"),
-    ]);
-    const names = new Map((categories || []).map((c) => [c.id, c.name]));
-    const counts = new Map<string, number>();
-    for (const row of leads || []) {
-      const name = (row.category_id && names.get(row.category_id)) || "Без категории";
-      counts.set(name, (counts.get(name) || 0) + 1);
-    }
-    const lines = [...counts.entries()]
-      .sort((a, b) => b[1] - a[1])
-      .map(([name, count]) => `${escapeHtml(name)}: <b>${count}</b>`);
+  if (baseCommand === "/countries") {
+    const lines = await getCountries(supabase, source);
+    await sendMessage(token, chatId, lines.length ? lines.join("\
+") : "Нет данных.", mainKeyboard());
+    return;
+  }
+  if (baseCommand === "/categories") {
+    const lines = await getCategories(supabase, source);
     await sendMessage(token, chatId, lines.length ? lines.join("\n") : "Нет данных.", mainKeyboard());
     return;
   }
@@ -219,28 +222,28 @@ async function handleCallback(
   if (data === "stats" || data === "status" || data === "top" || data === "digest" || data === "pause" || data === "resume") {
     await answerCallback(token, callbackId);
     if (data === "top") {
-      await sendTop(supabase, token, chatId);
+      await sendTop(supabase, token, chatId, "all");
     } else if (data === "stats") {
-      await sendMessage(token, chatId, statsText(await getLeadStats(supabase)), mainKeyboard());
+      await sendMessage(token, chatId, statsText(await getLeadStats(supabase, "all"), "all"), mainKeyboard());
     } else if (data === "status") {
-      const stats = await getLeadStats(supabase);
+      const stats = await getLeadStats(supabase, "web");
       await sendMessage(
         token,
         chatId,
         stats.lastRun
-          ? `<b>Парсер</b>\nСтатус: ${escapeHtml(stats.lastRun.status)}\nНайдено: ${stats.lastRun.fetched}\nНовых: ${stats.lastRun.inserted}\nОшибок: ${stats.lastRun.errors}`
-          : "Запусков парсера пока нет.",
+          ? `<b>Источники</b>\nСтатус: ${escapeHtml(stats.lastRun.status)}\nНайдено: ${stats.lastRun.fetched}\nНовых: ${stats.lastRun.inserted}\nОшибок: ${stats.lastRun.errors}`
+          : "Запусков источников пока нет.",
         mainKeyboard()
       );
     } else if (data === "digest") {
-      const [stats, leads] = await Promise.all([getLeadStats(supabase), getTopLeads(supabase, 5)]);
-      await sendMessage(token, chatId, digestText(stats, leads), mainKeyboard());
+      const [stats, leads] = await Promise.all([getLeadStats(supabase, "all"), getTopLeads(supabase, 5, "all")]);
+      await sendMessage(token, chatId, digestText(stats, leads, "all"), mainKeyboard());
     } else if (data === "pause") {
       await setPaused(supabase, true);
-      await sendMessage(token, chatId, "Парсер поставлен на паузу.", mainKeyboard());
+      await sendMessage(token, chatId, "Парсеры поставлены на паузу.", mainKeyboard());
     } else if (data === "resume") {
       await setPaused(supabase, false);
-      await sendMessage(token, chatId, "Парсер снова активен.", mainKeyboard());
+      await sendMessage(token, chatId, "Парсеры снова активны.", mainKeyboard());
     }
     return;
   }
@@ -256,16 +259,16 @@ async function handleCallback(
     await sendMessage(
       token,
       chatId,
-      "Отправьте команду:\n<code>/addchat @username</code>\nили\n<code>/addchat https://t.me/channel</code>",
+      "Отправьте команду:\n<code>/addchat @username</code>\nили\n<code>/addchat https://t.me/channel</code>\nили\n<code>/addchat -1001234567890</code>",
       mainKeyboard()
     );
     return;
   }
 
-  if (data.startsWith("chat_toggle:") || data.startsWith("chat_remove:")) {
+  if (data.startsWith("tog:") || data.startsWith("rm:")) {
     const id = Number(data.split(":")[1]);
     if (Number.isFinite(id)) {
-      if (data.startsWith("chat_toggle:")) {
+      if (data.startsWith("tog:")) {
         const { data: row } = await supabase
           .from("telegram_chats")
           .select("enabled")
@@ -365,8 +368,8 @@ Deno.serve(async (req) => {
           String(callback.data || "")
         );
       } else if (message?.text) {
-        const command = String(message.text).trim().split(/\s+/)[0].replace(/@\w+$/, "").toLowerCase();
-        await handleCommand(supabase, config.bot_token, String(chat.id), command);
+        const fullText = String(message.text).trim();
+        await handleCommand(supabase, config.bot_token, String(chat.id), fullText);
       }
     } catch (e) {
       console.error("telegram_webhook", e);

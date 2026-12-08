@@ -10,8 +10,9 @@ PWA для одного пользователя (посредник-«мост�
 - Deploy: GitHub Pages (front) + Supabase (back).
 
 ## 3. Источники (MVP)
-- Lalafo (feed/robots), OLX.kg, Kr.kg, открытые доски — через внутренние JSON/mobile/AMP/sitemap; headless (Playwright) только на внешнем воркере.
-- Telegram — окно подключения в UI (без автосбора сейчас).
+- Telegram userbot (MTProto) — основной источник цифрового спроса из групп/каналов.
+- FL.ru — локальный residential worker; Kwork/Habr/Weblancer/Freelancehunt/hh.ru отключены при 403 или отсутствии публичных карточек.
+- Приоритет: цифровые услуги СНГ (сайты, боты, ИИ/автоматизация, CRM, дизайн, маркетинг, SEO, контент, аналитика, no-code, DevOps/QA).
 
 ## 4. Схема БД
 - `regions(id, parent_id, name, type[region/city/district], geom geography(Point,4326), path)` + GIST/GIN.
@@ -44,7 +45,7 @@ GitHub Pages (static export, basePath) + Supabase (db + EF + cron). Секрет
 ## 10. Этапы
 1. Инициализация Next PWA + link Supabase.
 2. Миграции БД + RLS + справочники regions.
-3. EF orchestrator + 1-2 воркера (Lalafo/OLX) + дедуп.
+3. EF orchestrator + source registry + локальный FL.ru worker + дедуп.
 4. Геокодинг + pgvector категоризация.
 5. UI (лента/карточка/карта/категории/сделки/настройки) + Telegram-окно.
 6. Push + контакты через EF.

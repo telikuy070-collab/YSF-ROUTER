@@ -53,3 +53,27 @@ verify_jwt = true
 
 [functions.telegram_test]
 verify_jwt = true
+
+[functions.fetch_flru]
+verify_jwt = false
+
+[functions.fetch_kwork]
+verify_jwt = false
+
+[functions.fetch_habr_freelance]
+verify_jwt = false
+
+[functions.fetch_weblancer]
+verify_jwt = false
+
+[functions.fetch_freelancehunt]
+verify_jwt = false
+
+[functions.fetch_hhru]
+verify_jwt = false
+
+[functions.classify_digital]
+verify_jwt = false
+
+[functions.source_health]
+verify_jwt = false
