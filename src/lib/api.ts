@@ -323,6 +323,36 @@ export async function getDemandById(id: string) {
   } as Listing & { contacts: { kind: string; value: string; verified: boolean }[] };
 }
 
+export async function getLeadDetail(id: string) {
+  const supabase = createClient();
+  const { data, error } = await supabase
+    .from("leads")
+    .select(
+      "id, legacy_listing_id, source, url, raw_text, category_id, digital_category_id, city, district, geom, published_at, created_at, intent, score, status, country, language, currency, budget_min, budget_max, budget_text, is_remote, skills, source_kind, summary, ai_confidence, ai_reason, digital_category:digital_categories(id, name, slug), lead_contacts(kind, value, verified)"
+    )
+    .eq("id", id)
+    .maybeSingle();
+  if (error) throw error;
+  if (!data) return null;
+  const category = Array.isArray(data.digital_category) ? data.digital_category[0] : data.digital_category;
+  return {
+    ...data,
+    geom: parseGeom(data.geom),
+    digital_category: category ?? null,
+    category: null,
+    contacts: data.lead_contacts || [],
+  } as unknown as Lead;
+}
+
+export async function updateLeadStatus(id: string, status: Lead["status"]) {
+  const supabase = createClient();
+  const { error } = await supabase
+    .from("leads")
+    .update({ status, updated_at: new Date().toISOString() })
+    .eq("id", id);
+  if (error) throw error;
+}
+
 export async function getCategories() {
   const supabase = createClient();
   const { data, error } = await supabase.from("categories").select("id, name, slug, path").order("name");

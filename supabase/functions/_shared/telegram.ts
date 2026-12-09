@@ -138,7 +138,7 @@ export function leadKeyboard(leadId: string) {
   return inlineKeyboard([
     [{ text: "Показать контакты", callback_data: `lead:contacts:${leadId}` }],
     [
-      { text: "Открыть карточку", url: appUrl(`/demand/?id=${leadId}`) },
+      { text: "Открыть карточку", url: appUrl(`/lead/?id=${leadId}`) },
       { text: "Скрыть", callback_data: `lead:archive:${leadId}` },
     ],
   ]);

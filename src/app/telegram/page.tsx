@@ -339,7 +339,7 @@ export default function TelegramPage() {
                         : "время неизвестно"}
                     </span>
                   </div>
-                  <Link href={`/demand?id=${lead.legacy_listing_id || lead.id}`} className="line-clamp-4 text-[15px] leading-6 hover:text-brand">
+                  <Link href={`/lead?id=${lead.id}`} className="line-clamp-4 text-[15px] leading-6 hover:text-brand">
                     {lead.raw_text}
                   </Link>
                   <p className="mt-3 flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -380,7 +380,7 @@ export default function TelegramPage() {
                   </div>
                   <div className="mt-auto flex gap-2 border-t border-border pt-4">
                     <Link
-                      href={`/demand?id=${lead.legacy_listing_id || lead.id}`}
+                      href={`/lead?id=${lead.id}`}
                       className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-xl border border-border bg-card px-3 text-sm font-medium hover:bg-muted/50"
                     >
                       Карточка

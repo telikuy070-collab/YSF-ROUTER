@@ -492,7 +492,7 @@ export default function LeadsPage() {
                   </div>
 
                   <Link
-                    href={`/demand?id=${lead.legacy_listing_id || lead.id}`}
+                    href={`/lead?id=${lead.id}`}
                     className="line-clamp-3 text-[15px] leading-6 hover:text-brand"
                   >
                     {lead.raw_text}
@@ -572,7 +572,7 @@ export default function LeadsPage() {
 
                   <div className="mt-4 flex gap-2 border-t border-border pt-4">
                     <Link
-                      href={`/demand?id=${lead.legacy_listing_id || lead.id}`}
+                      href={`/lead?id=${lead.id}`}
                       className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-xl border border-border bg-card px-3 text-sm font-medium transition-colors hover:bg-muted/50"
                     >
                       <Icon name="briefcase" size={15} />
