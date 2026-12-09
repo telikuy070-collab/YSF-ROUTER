@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>YSF Router - Офлайн</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #f7f7f8; color: #171717; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px; }
+    .container { text-align: center; max-width: 320px; }
+    .icon { width: 72px; height: 72px; margin: 0 auto 20px; display: block; border-radius: 18px; }
+    h1 { font-size: 24px; margin-bottom: 8px; }
+    p { color: #6b7280; margin-bottom: 24px; }
+    a { display: inline-block; padding: 12px 24px; background: #10b981; color: white; text-decoration: none; border-radius: 12px; font-weight: 500; }
+    @media (prefers-color-scheme: dark) {
+      body { background: #0a0a0a; color: #ededed; }
+      p { color: #a1a1aa; }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <img class="icon" src="./icon.svg" alt="YSF Router">
+    <h1>Вы офлайн</h1>
+    <p>Проверьте подключение к интернету и попробуйте снова.</p>
+    <a href="./">Попробовать снова</a>
+  </div>
+  <script>
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        window.location.reload();
+      });
+    }
+  </script>
+</body>
+</html>
