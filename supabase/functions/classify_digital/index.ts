@@ -81,7 +81,7 @@ Deno.serve(async (req) => {
               district: null,
               is_nearby: false,
               is_remote: true,
-              published_at: new Date().toISOString(),
+              published_at: item.fetched_at || new Date().toISOString(),
               time_source: "imported",
               status: "active",
               raw: item.payload,
