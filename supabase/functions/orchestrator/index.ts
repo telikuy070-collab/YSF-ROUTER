@@ -18,7 +18,7 @@ Deno.serve(async (req) => {
     // 2. Get enabled sources that need running
     const { data: sources, error: sourcesErr } = await supabase
       .from("sources")
-      .select("key, name, kind, config, token_bucket, last_call")
+      .select("key, name, kind, config, token_bucket, last_call, last_run_at")
       .eq("enabled", true)
       .in("status", ["active", "paused"]);
 
@@ -29,6 +29,12 @@ Deno.serve(async (req) => {
 
     for (const source of sources) {
       if (source.kind === "telegram" || source.config?.local === true) continue;
+      // Skip sources that ran within their configured minimum interval.
+      const minIntervalMinutes = Number(source.config?.min_interval_minutes);
+      if (Number.isFinite(minIntervalMinutes) && minIntervalMinutes > 0 && source.last_run_at) {
+        const elapsedMs = Date.now() - new Date(source.last_run_at).getTime();
+        if (Number.isFinite(elapsedMs) && elapsedMs < minIntervalMinutes * 60000) continue;
+      }
       // Check rate limit
       const state = await getSourceState(supabase, source.key);
       if (state && (state.token_bucket ?? 0) < 1) continue;
@@ -41,8 +47,8 @@ Deno.serve(async (req) => {
 
       // Dispatch to source-specific worker
       try {
-        await dispatchWorker(supabase, source);
-        totalProcessed++;
+        const result = await dispatchWorker(supabase, source);
+        if (!result.skipped) totalProcessed++;
       } catch (e) {
         await logError(supabase, source.key, e.message);
         await updateSource(supabase, source.key, { status: "error", last_error: e.message });
@@ -98,19 +104,39 @@ async function updateSource(supabase: ReturnType<typeof getSupabaseClient>, key:
 async function dispatchWorker(
   supabase: ReturnType<typeof getSupabaseClient>,
   source: { key: string; kind: string; config: Record<string, unknown> }
-) {
+): Promise<{ skipped: string | null }> {
   const fnName = `fetch_${source.key}`;
-  const { error } = await supabase.functions.invoke(fnName, {
+  const { data, error } = await supabase.functions.invoke(fnName, {
     body: { source_key: source.key, config: source.config },
     headers: { Authorization: `Bearer ${Deno.env.get("CRON_SECRET")}` },
   });
   if (error) throw new Error(error.message);
+
+  const skippedRaw = data && typeof data === "object"
+    ? (data as { skipped?: unknown }).skipped
+    : undefined;
+  if (skippedRaw) {
+    const reasonFromData = data && typeof data === "object"
+      ? (data as { reason?: unknown }).reason
+      : undefined;
+    const reason = typeof skippedRaw === "string" && skippedRaw.trim()
+      ? skippedRaw
+      : typeof reasonFromData === "string" && reasonFromData.trim()
+        ? reasonFromData
+        : "skipped";
+    await updateSource(supabase, source.key, {
+      status: "paused",
+      last_error: reason,
+    });
+    return { skipped: reason };
+  }
 
   await updateSource(supabase, source.key, {
     status: "active",
     last_run_at: new Date().toISOString(),
     last_error: null,
   });
+  return { skipped: null };
 }
 
 async function logError(

@@ -3,9 +3,8 @@ import { getSupabaseClient } from "../_shared/supabase.ts";
 import { sha256 } from "../_shared/utils.ts";
 import {
   classifyItem,
-  extractBudget,
-  extractSkills,
   isProjectBoardSource,
+  normalizePayloadFields,
 } from "./rules.ts";
 
 Deno.serve(async (req) => {
@@ -30,7 +29,16 @@ Deno.serve(async (req) => {
     let rejected = 0;
 
     for (const item of rawItems) {
-      const text = String(item.payload?.text || item.payload?.description || item.payload?.title || "");
+      const payload =
+        item.payload && typeof item.payload === "object"
+          ? (item.payload as Record<string, unknown>)
+          : {};
+      const normalized = normalizePayloadFields(
+        payload,
+        item.fetched_at || new Date().toISOString(),
+        item.source,
+      );
+      const text = normalized.text;
       if (!text || text.length < 20) {
         await supabase.from("raw_items").update({ processed_at: new Date().toISOString() }).eq("id", item.id);
         rejected++;
@@ -39,8 +47,7 @@ Deno.serve(async (req) => {
 
       const classification = classifyItem({ source: item.source, text });
       const isProjectBoard = isProjectBoardSource(item.source);
-      const budget = extractBudget(text);
-      const skills = extractSkills(text);
+      const skills = normalized.skills;
       const categorySlug = classification.category;
 
       let digitalCategoryId: number | null = null;
@@ -52,10 +59,6 @@ Deno.serve(async (req) => {
           .maybeSingle();
         digitalCategoryId = cat?.id ?? null;
       }
-
-      let sourceKind = "web";
-      if (item.source === "telegram") sourceKind = "telegram";
-      else if (item.source === "hhru") sourceKind = "api";
 
       const contentHash = await sha256(text + item.source);
       const status = classification.isDigitalDemand && classification.confidence >= 0.7
@@ -81,7 +84,7 @@ Deno.serve(async (req) => {
               district: null,
               is_nearby: false,
               is_remote: true,
-              published_at: item.fetched_at || new Date().toISOString(),
+              published_at: normalized.published_at,
               time_source: "imported",
               status: "active",
               raw: item.payload,
@@ -104,14 +107,15 @@ Deno.serve(async (req) => {
           intent_confidence: classification.confidence,
           digital_category_id: digitalCategoryId,
           country: null,
-          language: "ru",
-          currency: budget.text?.includes("$") ? "USD" : "RUB",
-          budget_min: budget.min,
-          budget_max: budget.max,
-          budget_text: budget.text,
+          language: normalized.language,
+          currency: normalized.currency,
+          budget_min: normalized.budget_min,
+          budget_max: normalized.budget_max,
+          budget_text: normalized.budget_text,
+          published_at: normalized.published_at,
           is_remote: true,
           skills,
-          source_kind: sourceKind,
+          source_kind: normalized.source_kind,
           summary: text.slice(0, 300),
           ai_confidence: classification.confidence,
           ai_reason: classification.reason,

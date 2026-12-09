@@ -1,6 +1,7 @@
 import { withCors, json, error } from "../_shared/http.ts";
 import { getSupabaseClient } from "../_shared/supabase.ts";
-import { sha256 } from "../_shared/utils.ts";
+import { normalizeText, sha256 } from "../_shared/utils.ts";
+import { parseFlruList } from "./parser.ts";
 
 const FLRU_BASE = "https://www.fl.ru";
 const FLRU_PROJECTS = `${FLRU_BASE}/projects`;
@@ -36,78 +37,18 @@ async function fetchFlruProjects(page = 1): Promise<{ items: FlruProject[]; hasM
   }
 
   const html = await res.text();
-  const items: FlruProject[] = [];
-
-  // FL.ru uses b-project class for project cards
-  const projectRegex = /<div[^>]*class="[^"]*b-post__grid[^"]*"[^>]*>([\s\S]*?)(?=<div[^>]*class="[^"]*b-post__grid|<\/main>|$)/gi;
-  let match;
-  while ((match = projectRegex.exec(html)) !== null) {
-    const article = match[1];
-    const idMatch = article.match(/id="prj_name_(\d+)"/i) || article.match(/\/projects\/(\d+)\//i);
-    const id = idMatch ? idMatch[1] : "";
-
-    const titleMatch = article.match(/<h2[^>]*>[\s\S]*?<a[^>]*>([\s\S]*?)<\/a>/i);
-    const title = titleMatch ? titleMatch[1].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim() : "";
-
-    const urlMatch = article.match(/href="(\/projects\/[^"]+)"/i);
-    const url = urlMatch ? `${FLRU_BASE}${urlMatch[1]}` : "";
-
-    const descMatch = article.match(/<div[^>]*class="[^"]*b-post__txt[^"]*"[^>]*>([\s\S]*?)<\/div>/i);
-    const description = descMatch ? descMatch[1].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim() : "";
-
-    const priceMatch = article.match(/<span[^>]*class="[^"]*b-post__price[^"]*"[^>]*>([\s\S]*?)<\/span>/i);
-    const price = priceMatch ? priceMatch[1].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim() : "";
-
-    const dateMatch = article.match(/<span[^>]*class="[^"]*b-post__date[^"]*"[^>]*>([\s\S]*?)<\/span>/i);
-    const publishedText = dateMatch ? dateMatch[1].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim() : "";
-    const published_at = parseFlruDate(publishedText);
-
-    const skillsMatches = article.matchAll(/<a[^>]*class="[^"]*b-post__tag[^"]*"[^>]*>([^<]+)<\/a>/gi);
-    const skills = [...skillsMatches].map(m => m[1].trim());
-
-    if (id && title) {
-      items.push({
-        id,
-        title,
-        description,
-        url,
-        price,
-        category: "",
-        skills,
-        published_at,
-        is_remote: true,
-        responses_count: 0,
-        views_count: 0,
-      });
-    }
-  }
+  const items: FlruProject[] = parseFlruList(html).map((project) => ({
+    ...project,
+    category: "",
+    is_remote: true,
+    responses_count: 0,
+    views_count: 0,
+  }));
 
   // Check for next page
   const hasMore = html.includes('class="pagination') && html.includes(`page=${page + 1}`);
 
   return { items, hasMore };
-}
-
-function parseFlruDate(text: string): string {
-  const now = new Date();
-  const lower = text.toLowerCase();
-  if (lower.includes("сегодня")) return now.toISOString();
-  if (lower.includes("вчера")) return new Date(now.getTime() - 86400000).toISOString();
-  if (lower.includes("мин")) return now.toISOString();
-  if (lower.includes("час")) return now.toISOString();
-  // Try to parse dd.mm.yyyy
-  const dm = text.match(/(\d{1,2})\.(\d{1,2})(?:\.(\d{4}))?/);
-  if (dm) {
-    const day = parseInt(dm[1]);
-    const month = parseInt(dm[2]) - 1;
-    const year = dm[3] ? parseInt(dm[3]) : now.getFullYear();
-    return new Date(year, month, day).toISOString();
-  }
-  return now.toISOString();
-}
-
-function normalizeText(text: string): string {
-  return text.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
 }
 
 Deno.serve(async (req) => {

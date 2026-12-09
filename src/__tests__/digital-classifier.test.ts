@@ -4,6 +4,8 @@ import {
   extractBudget,
   extractSkills,
   detectCategory,
+  isProjectBoardSource,
+  normalizePayloadFields,
   CATEGORY_SLUGS,
 } from "../../supabase/functions/classify_digital/rules";
 
@@ -156,6 +158,15 @@ describe("digital demand classifier rules", () => {
     expect(result.category).toBe("design-ux");
   });
 
+  it("keeps digital marketing for car dealers", () => {
+    const result = classifyItem({
+      source: "flru",
+      text: "Настройка Яндекс Директа для квиза по новым авто",
+    });
+    expect(result.isDigitalDemand).toBe(true);
+    expect(result.category).toBe("marketing-performance");
+  });
+
   it("accepts agency and studio seeking demand on boards", () => {
     const smm = classifyItem({ source: "flru", text: "Ищем SMM-команду / агентство для автосалона" });
     expect(smm.isDigitalDemand).toBe(true);
@@ -185,5 +196,188 @@ describe("digital demand classifier rules", () => {
 
   it("categorizes Cyrillic 3d modeling", () => {
     expect(classifyItem({ source: "flru", text: "3д модель оборудования с анимацией" }).category).toBe("design-ux");
+  });
+
+  it("includes freelance_ru as a project board source, but not vk or freelancer", () => {
+    expect(isProjectBoardSource("freelance_ru")).toBe(true);
+    expect(isProjectBoardSource("vk")).toBe(false);
+    expect(isProjectBoardSource("freelancer")).toBe(false);
+  });
+
+  it("joins title and description with a newline, otherwise falls back to text fields", () => {
+    const fetchedAt = "2026-02-01T00:00:00.000Z";
+    const joined = normalizePayloadFields(
+      { title: "Нужен лендинг", description: "Для стоматологии, есть тексты" },
+      fetchedAt,
+    );
+    expect(joined.text).toBe("Нужен лендинг\nДля стоматологии, есть тексты");
+
+    const fallback = normalizePayloadFields(
+      { title: "Нужен лендинг", description: "", text: "Нужен лендинг для стоматологии" },
+      fetchedAt,
+    );
+    expect(fallback.text).toBe("Нужен лендинг для стоматологии");
+  });
+
+  it("maps structured currency codes and symbols", () => {
+    const fetchedAt = "2026-02-01T00:00:00.000Z";
+    const base = { title: "Нужен лендинг", description: "Для стоматологии, есть тексты" };
+    const cases: Array<[Record<string, unknown>, string]> = [
+      [{ ...base, currency: "UAH" }, "UAH"],
+      [{ ...base, currency: "₴" }, "UAH"],
+      [{ ...base, currency: "EUR" }, "EUR"],
+      [{ ...base, currency: "€" }, "EUR"],
+      [{ ...base, currency: "PLN" }, "PLN"],
+      [{ ...base, currency: "USD" }, "USD"],
+      [{ ...base, currency: "$" }, "USD"],
+      [{ ...base, currency: "RUB" }, "RUB"],
+      [{ ...base, currency: "RUR" }, "RUB"],
+      [{ ...base, currency: "₽" }, "RUB"],
+      [{ ...base, currency: "KZT" }, "KZT"],
+      [{ ...base, budget: { amount: 1000, currency: "UAH" } }, "UAH"],
+    ];
+    for (const [payload, expected] of cases) {
+      expect(normalizePayloadFields(payload, fetchedAt).currency).toBe(expected);
+    }
+  });
+
+  it("infers currency from symbols in text and otherwise returns null", () => {
+    const fetchedAt = "2026-02-01T00:00:00.000Z";
+    expect(
+      normalizePayloadFields({ text: "Бюджет 5000 ₴, нужен лендинг" }, fetchedAt).currency,
+    ).toBe("UAH");
+    expect(
+      normalizePayloadFields({ text: "Бюджет 500 €, нужен лендинг" }, fetchedAt).currency,
+    ).toBe("EUR");
+    expect(
+      normalizePayloadFields({ text: "Budget 500 $, need a landing page" }, fetchedAt).currency,
+    ).toBe("USD");
+    expect(
+      normalizePayloadFields({ text: "Бюджет 50000 ₽, нужен лендинг" }, fetchedAt).currency,
+    ).toBe("RUB");
+    expect(
+      normalizePayloadFields({ text: "Нужен лендинг для стоматологии" }, fetchedAt).currency,
+    ).toBeNull();
+  });
+
+  it("detects Ukrainian language and normalizes explicit language values", () => {
+    const fetchedAt = "2026-02-01T00:00:00.000Z";
+    const ukrainian = normalizePayloadFields(
+      { title: "Потрібен лендинг", description: "Для інтернет-магазину, є тексти" },
+      fetchedAt,
+    );
+    expect(ukrainian.language).toBe("uk");
+
+    expect(
+      normalizePayloadFields({ text: "Нужен лендинг для стоматологии", language: "uk-UA" }, fetchedAt).language,
+    ).toBe("uk");
+    expect(
+      normalizePayloadFields({ text: "Нужен лендинг для стоматологии", language: "UA" }, fetchedAt).language,
+    ).toBe("uk");
+    expect(
+      normalizePayloadFields({ text: "Нужен лендинг для стоматологии", language: "EN-us" }, fetchedAt).language,
+    ).toBe("en");
+    expect(
+      normalizePayloadFields({ text: "Нужен лендинг для стоматологии", language: "ru" }, fetchedAt).language,
+    ).toBe("ru");
+    expect(
+      normalizePayloadFields({ text: "Нужен лендинг для стоматологии" }, fetchedAt).language,
+    ).toBe("ru");
+  });
+
+  it("preserves a valid payload published_at and falls back to fetchedAt otherwise", () => {
+    const fetchedAt = "2026-02-01T00:00:00.000Z";
+    const preserved = normalizePayloadFields(
+      { text: "Нужен лендинг для стоматологии", published_at: "2026-01-15T10:30:00.000Z" },
+      fetchedAt,
+    );
+    expect(preserved.published_at).toBe("2026-01-15T10:30:00.000Z");
+
+    const invalid = normalizePayloadFields(
+      { text: "Нужен лендинг для стоматологии", published_at: "not-a-date" },
+      fetchedAt,
+    );
+    expect(invalid.published_at).toBe(fetchedAt);
+
+    const missing = normalizePayloadFields(
+      { text: "Нужен лендинг для стоматологии" },
+      fetchedAt,
+    );
+    expect(missing.published_at).toBe(fetchedAt);
+  });
+
+  it("unions payload skills with extracted skills without duplicates", () => {
+    const fetchedAt = "2026-02-01T00:00:00.000Z";
+    const result = normalizePayloadFields(
+      {
+        title: "Нужен сайт на React",
+        description: "Стек: React, Python, Figma",
+        skills: ["TypeScript", { name: "React" }, "Figma"],
+      },
+      fetchedAt,
+    );
+    expect(result.skills).toContain("TypeScript");
+    expect(result.skills).toContain("React");
+    expect(result.skills).toContain("Figma");
+    expect(result.skills).toContain("python");
+    const lowered = result.skills.map((s) => s.toLowerCase());
+    expect(new Set(lowered).size).toBe(lowered.length);
+  });
+
+  it("maps api source keys to api and all other sources to web", () => {
+    const fetchedAt = "2026-02-01T00:00:00.000Z";
+    for (const source of ["freelancehunt", "vk", "freelancer", "hhru"]) {
+      expect(
+        normalizePayloadFields({ source, text: "Нужен лендинг для стоматологии" }, fetchedAt).source_kind,
+      ).toBe("api");
+      expect(
+        normalizePayloadFields({ source_key: source, text: "Нужен лендинг для стоматологии" }, fetchedAt).source_kind,
+      ).toBe("api");
+    }
+    for (const source of ["flru", "kwork", "freelance_ru", "weblancer", "habr_freelance"]) {
+      expect(
+        normalizePayloadFields({ source, text: "Нужен лендинг для стоматологии" }, fetchedAt).source_kind,
+      ).toBe("web");
+    }
+    expect(
+      normalizePayloadFields({ source: "telegram", text: "Нужен лендинг для стоматологии" }, fetchedAt).source_kind,
+    ).toBe("telegram");
+    expect(
+      normalizePayloadFields({ text: "Нужен лендинг для стоматологии" }, fetchedAt).source_kind,
+    ).toBe("web");
+  });
+
+  it("reads budget from priceLimit and structured budget fields", () => {
+    const fetchedAt = "2026-02-01T00:00:00.000Z";
+    const fromLimit = normalizePayloadFields(
+      { title: "Нужен лендинг", description: "Для стоматологии", priceLimit: 75000, currency: "RUB" },
+      fetchedAt,
+    );
+    expect(fromLimit.budget_max).toBe(75000);
+    expect(fromLimit.budget_text).toContain("75000");
+
+    const fromAmount = normalizePayloadFields(
+      { title: "Нужен лендинг", description: "Для стоматологии", budget: { amount: 5000, currency: "USD" } },
+      fetchedAt,
+    );
+    expect(fromAmount.budget_min).toBe(5000);
+    expect(fromAmount.budget_max).toBe(5000);
+    expect(fromAmount.currency).toBe("USD");
+
+    const fromRange = normalizePayloadFields(
+      { title: "Нужен лендинг", description: "Для стоматологии", budget_min: 30000, budget_max: 50000, currency: "RUB" },
+      fetchedAt,
+    );
+    expect(fromRange.budget_min).toBe(30000);
+    expect(fromRange.budget_max).toBe(50000);
+    expect(fromRange.budget_text).toContain("30000");
+    expect(fromRange.budget_text).toContain("50000");
+
+    const fromText = normalizePayloadFields(
+      { text: "Нужен лендинг, бюджет: 30 000 - 50 000 руб." },
+      fetchedAt,
+    );
+    expect(fromText.budget_min).toBe(30000);
+    expect(fromText.budget_max).toBe(50000);
   });
 });
