@@ -65,7 +65,9 @@ export async function getLeadStats(supabase: Sb, source: SourceFilter = "all") {
 export async function getTopLeads(supabase: Sb, limit = 5, source: SourceFilter = "all") {
   let query = supabase
     .from("leads")
-    .select("id, raw_text, city, district, score, published_at, source, digital_category_id, summary, lead_contacts(kind, value)")
+    .select(
+      "id, raw_text, city, district, score, published_at, source, digital_category_id, summary, digital_category:digital_categories(name), lead_contacts(kind, value)"
+    )
     .eq("intent", "demand")
     .neq("status", "archived")
     .order("score", { ascending: false })
@@ -80,7 +82,9 @@ export async function getTopLeads(supabase: Sb, limit = 5, source: SourceFilter 
 export async function getLeadById(supabase: Sb, id: string) {
   const { data } = await supabase
     .from("leads")
-    .select("id, raw_text, city, district, score, published_at, source, summary, lead_contacts(kind, value)")
+    .select(
+      "id, raw_text, city, district, score, published_at, source, summary, digital_category:digital_categories(name), lead_contacts(kind, value)"
+    )
     .eq("id", id)
     .maybeSingle();
   return data;
@@ -188,4 +192,125 @@ export function contactsText(lead: NonNullable<Awaited<ReturnType<typeof getLead
     (c) => `${c.kind}: <code>${escapeHtml(c.value)}</code>`
   );
   return contacts.length ? "<b>Контакты</b>\n" + contacts.join("\n") : "Контакты не найдены.";
+}
+
+export async function getLatestLeads(supabase: Sb, limit = 5, source: SourceFilter = "all") {
+  let query = supabase
+    .from("leads")
+    .select(
+      "id, raw_text, city, district, score, published_at, source, summary, digital_category:digital_categories(name), lead_contacts(kind, value)"
+    )
+    .eq("intent", "demand")
+    .neq("status", "archived")
+    .order("published_at", { ascending: false, nullsFirst: false })
+    .limit(limit);
+  query = applySourceFilter(query, source);
+  const { data } = await query;
+  return data || [];
+}
+
+export async function searchLeads(supabase: Sb, query: string, limit = 5, source: SourceFilter = "all") {
+  const safe = query.replace(/[%,()*]/g, " ").trim();
+  if (!safe) return [];
+  const pattern = `%${safe}%`;
+  let request = supabase
+    .from("leads")
+    .select(
+      "id, raw_text, city, district, score, published_at, source, summary, digital_category:digital_categories(name), lead_contacts(kind, value)"
+    )
+    .eq("intent", "demand")
+    .neq("status", "archived")
+    .ilike("raw_text", pattern)
+    .order("published_at", { ascending: false, nullsFirst: false })
+    .limit(limit);
+  request = applySourceFilter(request, source);
+  const { data } = await request;
+  return data || [];
+}
+
+export async function getCategoryRows(supabase: Sb, source: SourceFilter = "all", limit = 6) {
+  let query = supabase
+    .from("leads")
+    .select("digital_category_id")
+    .eq("intent", "demand")
+    .not("digital_category_id", "is", null)
+    .limit(5000);
+  query = applySourceFilter(query, source);
+  const [{ data: leads }, { data: categories }] = await Promise.all([
+    query,
+    supabase.from("digital_categories").select("id, name"),
+  ]);
+  const names = new Map((categories || []).map((c) => [c.id, c.name]));
+  const counts = new Map<number, number>();
+  for (const row of leads || []) {
+    const id = Number(row.digital_category_id);
+    if (!id) continue;
+    counts.set(id, (counts.get(id) || 0) + 1);
+  }
+  return [...counts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, limit)
+    .map(([id, count]) => ({ id, count, name: names.get(id) || `Категория ${id}` }));
+}
+
+export async function getLeadsByCategory(supabase: Sb, categoryId: number, limit = 5) {
+  const { data } = await supabase
+    .from("leads")
+    .select(
+      "id, raw_text, city, district, score, published_at, source, summary, digital_category:digital_categories(name), lead_contacts(kind, value)"
+    )
+    .eq("intent", "demand")
+    .eq("digital_category_id", categoryId)
+    .neq("status", "archived")
+    .order("score", { ascending: false })
+    .order("published_at", { ascending: false, nullsFirst: false })
+    .limit(limit);
+  return data || [];
+}
+
+export async function getSourceHealth(supabase: Sb) {
+  const [{ data: sources }, { data: settings }] = await Promise.all([
+    supabase
+      .from("sources")
+      .select("key, name, kind, enabled, status, last_run_at, last_error")
+      .order("name"),
+    supabase.from("parser_settings").select("paused").eq("id", 1).maybeSingle(),
+  ]);
+  return { sources: sources || [], paused: settings?.paused === true };
+}
+
+export async function getQueueStats(supabase: Sb) {
+  const [{ data: pending }, { data: lastTelegram }, { data: chats }] = await Promise.all([
+    supabase.from("raw_items").select("source").is("processed_at", null).limit(5000),
+    supabase
+      .from("raw_items")
+      .select("fetched_at")
+      .eq("source", "telegram")
+      .order("fetched_at", { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+    supabase.from("telegram_chats").select("status").eq("enabled", true),
+  ]);
+
+  const bySource = new Map<string, number>();
+  for (const row of pending || []) {
+    bySource.set(row.source, (bySource.get(row.source) || 0) + 1);
+  }
+  return {
+    pendingTotal: (pending || []).length,
+    pendingBySource: [...bySource.entries()].sort((a, b) => b[1] - a[1]),
+    lastTelegramAt: lastTelegram?.fetched_at || null,
+    activeChats: (chats || []).filter((c) => c.status === "active").length,
+    errorChats: (chats || []).filter((c) => c.status === "error").length,
+    totalChats: (chats || []).length,
+  };
+}
+
+export async function getTelegramChatRows(supabase: Sb, limit = 8) {
+  const { data } = await supabase
+    .from("telegram_chats")
+    .select("id, chat_ref, title, enabled, status, last_error, chat_id, username")
+    .order("created_at", { ascending: false })
+    .limit(limit);
+  return data || [];
 }

@@ -6,7 +6,12 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $runner = Join-Path $PSScriptRoot "run-telegram-userbot.ps1"
 if (-not (Test-Path $runner)) { throw "Runner not found: $runner" }
-if (-not (Test-Path (Join-Path $root ".env.telegram.local"))) {
+$envCandidates = @(
+  $env:TELEGRAM_ENV_FILE,
+  (Join-Path $env:USERPROFILE ".ysf\telegram.env"),
+  (Join-Path $root ".env.telegram.local")
+) | Where-Object { $_ }
+if (-not ($envCandidates | Where-Object { Test-Path $_ })) {
   throw "Run 'npm run telegram:login' first"
 }
 
@@ -19,9 +24,11 @@ $trigger = New-ScheduledTaskTrigger -AtLogOn
 $settings = New-ScheduledTaskSettingsSet `
   -MultipleInstances IgnoreNew `
   -StartWhenAvailable `
-  -RestartCount 3 `
+  -AllowStartIfOnBatteries `
+  -DontStopIfGoingOnBatteries `
+  -RestartCount 10 `
   -RestartInterval (New-TimeSpan -Minutes 1) `
-  -ExecutionTimeLimit (New-TimeSpan -Days 7)
+  -ExecutionTimeLimit ([TimeSpan]::Zero)
 
 Register-ScheduledTask `
   -TaskName $TaskName `

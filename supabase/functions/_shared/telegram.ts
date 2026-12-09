@@ -64,11 +64,32 @@ export async function sendMessage(
   });
 }
 
-export async function answerCallback(token: string, callbackId: string, text?: string): Promise<void> {
-  await tgRequest(token, "answerCallbackQuery", {
-    callback_query_id: callbackId,
-    ...(text ? { text } : {}),
+export async function editMessage(
+  token: string,
+  chatId: string | number,
+  messageId: number,
+  text: string,
+  keyboard?: Record<string, unknown>
+): Promise<void> {
+  await tgRequest(token, "editMessageText", {
+    chat_id: chatId,
+    message_id: messageId,
+    text,
+    parse_mode: "HTML",
+    disable_web_page_preview: true,
+    ...(keyboard ? { reply_markup: keyboard } : {}),
   });
+}
+
+export async function answerCallback(token: string, callbackId: string, text?: string): Promise<void> {
+  try {
+    await tgRequest(token, "answerCallbackQuery", {
+      callback_query_id: callbackId,
+      ...(text ? { text } : {}),
+    });
+  } catch {
+    // expired or synthetic callback ids must not break the view
+  }
 }
 
 export function escapeHtml(value: unknown): string {
@@ -85,30 +106,48 @@ export function inlineKeyboard(rows: Array<Array<{ text: string; callback_data?:
 export function mainKeyboard() {
   return inlineKeyboard([
     [
-      { text: "Статистика", callback_data: "stats" },
-      { text: "Топ лиды", callback_data: "top" },
+      { text: "Лента спроса", callback_data: "leads:all" },
+      { text: "Свежие", callback_data: "latest" },
     ],
     [
-      { text: "Статус парсера", callback_data: "status" },
-      { text: "Дайджест", callback_data: "digest" },
+      { text: "Дайджест", callback_data: "digest:all" },
+      { text: "Статистика", callback_data: "stats:all" },
+    ],
+    [
+      { text: "Источники", callback_data: "sources" },
+      { text: "Очередь", callback_data: "queue" },
     ],
     [
       { text: "Чаты", callback_data: "chats" },
-      { text: "Добавить чат", callback_data: "addchat_help" },
+      { text: "Добавить чат", callback_data: "chats:add" },
     ],
+    [{ text: "Открыть кабинет", url: appUrl("/") }],
+  ]);
+}
+
+export function backKeyboard(refreshAction = "menu") {
+  return inlineKeyboard([
     [
-      { text: "Открыть кабинет", url: appUrl("/") },
+      { text: "Обновить", callback_data: refreshAction },
+      { text: "В меню", callback_data: "menu" },
     ],
   ]);
 }
 
 export function leadKeyboard(leadId: string) {
   return inlineKeyboard([
+    [{ text: "Показать контакты", callback_data: `lead:contacts:${leadId}` }],
     [
-      { text: "Контакты", callback_data: `contact:${leadId}` },
       { text: "Открыть карточку", url: appUrl(`/demand/?id=${leadId}`) },
+      { text: "Скрыть", callback_data: `lead:archive:${leadId}` },
     ],
   ]);
+}
+
+export function sourceLabel(source?: string | null): string {
+  if (!source) return "web";
+  if (source === "telegram") return "Telegram";
+  return String(source).toUpperCase();
 }
 
 export function formatLead(lead: {
@@ -118,12 +157,15 @@ export function formatLead(lead: {
   score?: number | null;
   intent_confidence?: number | null;
   published_at?: string | null;
+  source?: string | null;
+  digital_category?: { name?: string | null } | null;
 }): string {
   const location = [lead.city, lead.district].filter(Boolean).join(", ");
   return [
     `<b>${escapeHtml(lead.raw_text.slice(0, 220))}</b>`,
+    lead.digital_category?.name ? `Категория: ${escapeHtml(lead.digital_category.name)}` : null,
     location ? `Место: ${escapeHtml(location)}` : null,
-    `Score: ${lead.score ?? 0}`,
+    `Источник: ${escapeHtml(sourceLabel(lead.source))} · Score: ${lead.score ?? 0}`,
     lead.published_at ? `Опубликовано: ${escapeHtml(lead.published_at.slice(0, 16).replace("T", " "))}` : null,
   ]
     .filter(Boolean)

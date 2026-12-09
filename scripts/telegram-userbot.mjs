@@ -1,9 +1,12 @@
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import crypto from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
-import { TelegramClient } from "telegram";
+import { Api, TelegramClient } from "telegram";
 import { StringSession } from "telegram/sessions/index.js";
 import { NewMessage } from "telegram/events/index.js";
+import { normalizeChatRef } from "../supabase/functions/_shared/chat-ref.ts";
 import {
   categorySlugFor,
   classify,
@@ -16,8 +19,13 @@ import {
   whatsapps,
 } from "./lib/lead-rules.mjs";
 
-const TG_ENV = ".env.telegram.local";
-if (fs.existsSync(TG_ENV)) process.loadEnvFile(TG_ENV);
+const TG_ENV = process.env.TELEGRAM_ENV_FILE || ".env.telegram.local";
+if (fs.existsSync(TG_ENV)) {
+  process.loadEnvFile(TG_ENV);
+} else {
+  const externalEnv = path.join(os.homedir(), ".ysf", "telegram.env");
+  if (fs.existsSync(externalEnv)) process.loadEnvFile(externalEnv);
+}
 if (fs.existsSync(".env.worker.local")) process.loadEnvFile(".env.worker.local");
 
 const API_ID = Number(process.env.TELEGRAM_API_ID);
@@ -231,12 +239,18 @@ let seeded = false;
 let knownChatIds = new Set();
 
 function normalizeRef(value) {
-  const cleaned = String(value || "")
-    .trim()
-    .replace(/^https?:\/\/t\.me\//i, "")
-    .replace(/^@/, "")
-    .replace(/\/$/, "");
-  return /^-?\d+$/.test(cleaned) ? cleaned : `@${cleaned}`;
+  return normalizeChatRef(value) || String(value || "").trim();
+}
+
+async function resolveChatEntity(ref) {
+  const value = String(ref || "").trim();
+  if (value.startsWith("+")) {
+    const invite = await client.invoke(new Api.messages.CheckChatInvite({ hash: value.slice(1) }));
+    const chat = invite?.chat;
+    if (!chat) throw new Error("Not a member yet: join this private chat with the account first");
+    return client.getEntity(chat.id);
+  }
+  return client.getEntity(value);
 }
 
 async function seedEnvChats() {
@@ -282,7 +296,7 @@ async function syncChats() {
         username: row.username || null,
       };
       try {
-        const entity = await client.getEntity(row.chat_id || row.chat_ref);
+        const entity = await resolveChatEntity(row.chat_id || row.chat_ref);
         info.id = entity.id;
         info.title = entity.title || entity.username || String(entity.id);
         info.username = entity.username || null;
