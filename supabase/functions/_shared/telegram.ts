@@ -7,8 +7,8 @@ export type TelegramConfig = {
 };
 
 export function appUrl(path = ""): string {
-  const origin = Deno.env.get("APP_ORIGIN") || "http://localhost:3000";
-  const base = Deno.env.get("APP_BASE_PATH") || "";
+  const origin = Deno.env.get("APP_ORIGIN") ?? "https://telikuy070-collab.github.io";
+  const base = Deno.env.get("APP_BASE_PATH") ?? "/YSF-ROUTER";
   const suffix = path.startsWith("/") ? path : `/${path}`;
   return `${origin}${base}${suffix}`;
 }
