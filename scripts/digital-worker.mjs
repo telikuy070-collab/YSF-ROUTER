@@ -59,99 +59,130 @@ async function updateCrawl(runId, fields) {
   if (runId) await supabase.from("crawl_runs").update(fields).eq("id", runId);
 }
 
-const { data: source } = await supabase.from("sources").select("*").eq("key", "flru").maybeSingle();
-if (source && !source.enabled) {
-  console.log(JSON.stringify({ skipped: "flru_disabled" }));
-  process.exit(0);
-}
-
-const { data: run } = await supabase
-  .from("crawl_runs")
-  .insert({ source: "flru", source_key: "flru", status: "running", meta: { pages: PAGES, local: true } })
-  .select("id")
-  .single();
-
-let fetched = 0;
-let inserted = 0;
-let duplicates = 0;
-let errors = 0;
-
-try {
-  for (let page = 1; page <= PAGES; page++) {
-    let items;
-    try {
-      items = await fetchFlru(page);
-    } catch (e) {
-      errors++;
-      await supabase.from("fetch_log").insert({
-        source: "flru",
-        level: "error",
-        message: `Page ${page}: ${e instanceof Error ? e.message : String(e)}`,
-      });
-      break;
-    }
-    if (!items.length) break;
-    fetched += items.length;
-    for (const item of items) {
-      const text = clean(`${item.title} ${item.description}`);
-      const contentHash = hash(text + "flru");
-      const { data: existing } = await supabase
-        .from("raw_items")
-        .select("id")
-        .eq("source", "flru")
-        .eq("source_id", item.id)
-        .maybeSingle();
-      if (existing) {
-        duplicates++;
-        continue;
-      }
-      const { error } = await supabase.from("raw_items").insert({
-        source: "flru",
-        source_id: item.id,
-        url: item.url,
-        payload: { ...item, text },
-        content_hash: contentHash,
-        fetched_at: new Date().toISOString(),
-      });
-      if (error) {
-        errors++;
-        console.warn(`insert ${item.id}: ${error.message}`);
-      } else {
-        inserted++;
-      }
-    }
-    await new Promise((resolve) => setTimeout(resolve, 1500));
+async function run() {
+  const { data: source } = await supabase.from("sources").select("*").eq("key", "flru").maybeSingle();
+  if (source && !source.enabled) {
+    console.log(JSON.stringify({ skipped: "flru_disabled" }));
+    return;
   }
 
-  await updateCrawl(run?.id, {
-    finished_at: new Date().toISOString(),
-    status: errors > 0 ? "error" : "ok",
-    fetched,
-    inserted,
-    duplicates,
-    errors,
-    meta: { pages: PAGES, local: true },
-  });
-  await supabase
-    .from("sources")
-    .update({
-      status: errors > 0 ? "error" : "active",
-      last_error: errors > 0 ? "Some pages failed" : null,
-      last_run_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    })
-    .eq("key", "flru");
-  console.log(JSON.stringify({ fetched, inserted, duplicates, errors }));
-} catch (e) {
-  await updateCrawl(run?.id, {
-    finished_at: new Date().toISOString(),
-    status: "error",
-    fetched,
-    inserted,
-    duplicates,
-    errors: errors + 1,
-    meta: { error: e instanceof Error ? e.message : String(e) },
-  });
+  const { data: run } = await supabase
+    .from("crawl_runs")
+    .insert({ source: "flru", source_key: "flru", status: "running", meta: { pages: PAGES, local: true } })
+    .select("id")
+    .single();
+
+  let fetched = 0;
+  let inserted = 0;
+  let duplicates = 0;
+  let pageErrors = 0;
+  let insertErrors = 0;
+
+  const insertRaw = async (row) => {
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      const { error } = await supabase.from("raw_items").insert(row);
+      if (!error) return null;
+      if (attempt === 2) return error;
+      await new Promise((resolve) => setTimeout(resolve, 800));
+    }
+    return null;
+  };
+
+  try {
+    for (let page = 1; page <= PAGES; page++) {
+      let items;
+      try {
+        items = await fetchFlru(page);
+      } catch (e) {
+        pageErrors++;
+        const detail = e instanceof Error
+          ? `${e.message}${e.cause ? ` (${e.cause.code || e.cause.message || String(e.cause)})` : ""}`
+          : String(e);
+        await supabase.from("fetch_log").insert({
+          source: "flru",
+          level: "error",
+          message: `Page ${page}: ${detail}`,
+        });
+        break;
+      }
+      if (!items.length) break;
+      fetched += items.length;
+      for (const item of items) {
+        const text = clean(`${item.title} ${item.description}`);
+        const contentHash = hash(text + "flru");
+        const { data: existing } = await supabase
+          .from("raw_items")
+          .select("id")
+          .eq("source", "flru")
+          .eq("source_id", item.id)
+          .maybeSingle();
+        if (existing) {
+          duplicates++;
+          continue;
+        }
+        const error = await insertRaw({
+          source: "flru",
+          source_id: item.id,
+          url: item.url,
+          payload: { ...item, text },
+          content_hash: contentHash,
+          fetched_at: new Date().toISOString(),
+        });
+        if (error) {
+          insertErrors++;
+          console.warn(`insert ${item.id}: ${error.message}`);
+        } else {
+          inserted++;
+        }
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+    }
+
+    const totalErrors = pageErrors + insertErrors;
+    await updateCrawl(run?.id, {
+      finished_at: new Date().toISOString(),
+      status: pageErrors > 0 ? "error" : "ok",
+      fetched,
+      inserted,
+      duplicates,
+      errors: totalErrors,
+      meta: { pages: PAGES, local: true },
+    });
+    await supabase
+      .from("sources")
+      .update({
+        status: pageErrors > 0 ? "error" : "active",
+        last_error: pageErrors > 0 ? "Some pages failed" : null,
+        last_run_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      })
+      .eq("key", "flru");
+    console.log(JSON.stringify({ fetched, inserted, duplicates, pageErrors, insertErrors }));
+    if (pageErrors > 0) process.exitCode = 1;
+  } catch (e) {
+    await updateCrawl(run?.id, {
+      finished_at: new Date().toISOString(),
+      status: "error",
+      fetched,
+      inserted,
+      duplicates,
+      errors: pageErrors + insertErrors + 1,
+      meta: { error: e instanceof Error ? e.message : String(e) },
+    });
+    console.error(e);
+    process.exitCode = 1;
+  }
+}
+
+const watchdog = setTimeout(() => {
+  console.error("digital-worker timeout after 8 minutes");
+  process.exit(2);
+}, 8 * 60 * 1000);
+watchdog.unref();
+
+process.on("unhandledRejection", (e) => {
   console.error(e);
   process.exitCode = 1;
-}
+});
+
+await run();
